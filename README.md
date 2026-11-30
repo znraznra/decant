@@ -1,124 +1,124 @@
 <div align="center">
 
-# 🧪 Decant!
+# Decant!
 
-**A lightweight, 100% offline Water Sort puzzle crafted for smooth play—even on 512 MB RAM Android devices.**
+**A minimalist, 100% offline color-sorting water puzzle game for Android.**
 
-[![Platform](https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
-[![Kotlin](https://img.shields.io/badge/Kotlin-Compose%20%2B%20M3-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
-[![Offline](https://img.shields.io/badge/100%25%20Offline-Zero%20Tracking-0EA5E9?style=for-the-badge)](#privacy--architecture)
-[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
-
-*Developed by **[znraznra](https://github.com/znraznra)** · Project **`decant`** · Package `com.znraznra.decant`*
-
-[About](#-about-decant) · [Features](#-features) · [How to Play](#-how-to-play) · [Transfer Progress](#-how-to-transfer-progress) · [Download & Install](#-download--installation) · [Build from Source](#-build-from-source)
+[![Platform](https://img.shields.io/badge/Platform-Android%20(API%2024%2B)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/znraznra/decant)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/znraznra/decant)
+[![RAM Budget](https://img.shields.io/badge/RAM%20Footprint-%3C%20512MB%20Devices-0EA5E9?style=flat-square)](#low-memory-architecture)
+[![Offline](https://img.shields.io/badge/Network-100%25%20Offline-22C55E?style=flat-square)](#privacy--zero-permissions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 </div>
 
 ---
 
-## 🎯 About Decant!
+## Official Download Notice
 
-**Decant!** is a crisp, ad-free Water Sort puzzle built natively in Kotlin and Jetpack Compose. Designed from the ground up with tight memory budgets in mind, it requires **zero gameplay permissions**, **zero accounts**, and **zero internet access** to play—while still giving you seamless offline ways to move your progress to a new phone.
-
-> [!NOTE]
-> Gameplay requires **zero runtime permissions**. Nearby Wi-Fi or Bluetooth permissions are only requested on-demand if you explicitly open the **Direct Bluetooth / Wi-Fi Transfer** sheet in Settings.
+> **Important:** **GitHub Releases** (`https://github.com/znraznra/decant/releases`) is the **sole official download source** for **Decant!**.
+> There is **no other official place** (no third-party APK mirrors, app stores, or external sites) authorized to distribute **Decant!**. Always verify releases come directly from `znraznra/decant`.
 
 ---
 
-## ✨ Features
+## About
 
-| Category | What's Included |
-| :--- | :--- |
-| **Infinite Progression** | Deterministic, solver-verified puzzles with progressive scaling across **Warmup → Classic → Trickster → Master → Abyssal** tiers (color count and tube count grow smoothly with level). |
-| **Daily Challenge** | A shared date-seeded daily board identical for all players on a given day, stored locally in Room with consecutive-day **streak tracking**. |
-| **Gesture-First Onboarding** | Text-free animated tap/pour gesture guidance on Level 1 plus lightweight Compose **confetti celebration** upon clearing a stage. |
-| **Tactile `SoundManager` & Haptics** | Synthesized low-RAM PCM audio clips (`AudioTrack.MODE_STATIC`, `< 90 KB` total) for tube selection, **liquid pouring**, **color mixing**, undo, invalid moves, and **level completion**—paired with calibrated haptics. |
-| **Subtle Solve Timer** | Optional, lifecycle-aware solve timer (pauses automatically when leaving the board) that records **best times per level and per difficulty tier**. |
-| **4 Studio Themes & Accessibility** | Switch or randomize across **Clean Glass**, **Cozy Pastel**, **Dark Neon**, and **Botanical Zen**, plus **Colorblind Symbols & Patterns** rendered inside every liquid layer. |
-| **Adaptive Responsive UI** | Tailored layouts for compact phones, landscape screens, foldables, and tablets using Material 3 `WindowSizeClass` and edge-to-edge insets. |
+**Decant!** is a tactile, distraction-free Water Sort logic puzzle built by **znraznra**. Pour matching liquid layers cleanly between glass tubes until every color is sorted into its own full 4-unit vessel.
+
+Engineered from the ground up with a fast bounded Best-First Search (BFS) solvability verifier and procedural PCM audio, **Decant!** loads instantaneously and runs smoothly even on **512 MB RAM** Android devices—with **zero ads, zero analytics, zero accounts, and zero permissions required to play**.
 
 ---
 
-## 🎮 How to Play
+## Features
 
-1. **Select a source tube:** Tap any non-empty tube to lift its top liquid layers and highlight valid destination tubes.
-2. **Pour & sort:** Tap an empty tube or a tube whose top color matches and has free space. Only matching top colors can stack together.
-3. **Use tactical tools sparingly:**
-   - **Undo (`5` per stage):** Step back recent pours—recharged back to 5 on Restart or advancing to the next stage.
-   - **Restart Level:** Resets the current board cleanly to its starting tubes without regenerating a different puzzle.
-   - **+1 Tube:** Adds one temporary rescue tube once per stage if you get cornered.
-4. **Win condition:** Fill every color into its own single-color 4-unit tube to clear the stage and trigger the celebration!
+- **Solver-Verified Deterministic Puzzles:** Every level is validated by a bounded Best-First Search solver using canonical tube hashing, guaranteeing solvability and non-trivial starting boards.
+- **Five Progressive Tiers:**
+  - **Warmup (Levels 1–3):** 3–4 colors with 2 empty tubes for quick onboarding.
+  - **Classic (Levels 4–15):** 5–6 colors scaling smoothly in mix complexity.
+  - **Trickster (Levels 16–39):** 7–9 colors requiring tighter empty-tube management.
+  - **Master (Levels 40–89):** 10–11 colors with multi-step chain sorting (plus periodic breather waves every 15 stages).
+  - **Abyssal (Levels 90+):** Dense 12-color boards for deep long-form sorting.
+- **Tactical Controls:**
+  - **Undo** (up to 5 per stage, refilled on restart or next stage).
+  - **Restart Level** (resets cleanly to the exact starting tubes without regenerating).
+  - **+1 Tube** (adds one temporary rescue tube once per stage).
+- **Daily Challenge & Streaks:** One deterministic seeded board per calendar date (7–9 colors across Trickster and Master), persisted locally in Room with consecutive-day streak tracking.
+- **Zero-Text Level 1 Onboarding:** Lightweight animated gesture overlay instead of walls of text.
+- **Procedural PCM Audio (`SoundManager`):** Synthesized at runtime using `AudioTrack.MODE_STATIC` (< 90 KB total RAM, zero audio asset files) for tube selection, pouring, color mixing, undo, invalid moves, and level completion—paired with zero-permission tactile haptics.
+- **Lifecycle-Aware Solve Timer:** Subtle tabular timer that pauses automatically when leaving the board, saving best times per level and per difficulty tier.
+- **Themes & Colorblind Accessibility:** Switch or randomize between **Clean Glass**, **Cozy Pastel**, **Dark Neon**, and **Botanical Zen** bottle styles, with 12 distinct geometric colorblind symbols and patterns rendered directly inside liquid layers.
+- **Adaptive Layout:** Responsive `WindowSizeClass` layout supporting phones, foldables, and tablets (bottom action dock ↔ tablet side control rail).
 
 ---
 
-## 🔄 How to Transfer Progress
+## How to Play
 
-**Decant!** includes three privacy-first offline backup paths inside **Settings**:
+1. **Select a Source Tube:** Tap any non-empty tube to lift its top liquid group and highlight valid destination tubes.
+2. **Pour Matching Layers:** Tap an empty tube or a tube whose top color matches and has free space (up to 4 units per tube); contiguous matching top layers pour together cleanly.
+3. **Sort Every Color:** Fill each color into its own single-color 4-unit tube to clear the stage and unlock the next level.
 
-1. **Android OS Auto Backup (Automatic):** Enabled out of the box (`allowBackup="true"`) so Android's built-in phone-to-phone setup migrates your local Room database and DataStore preferences automatically.
+---
+
+## Privacy & Zero Permissions
+
+- **Zero gameplay permissions:** No internet, storage, location, camera, or contacts permissions are required to install and play.
+- **100% local persistence:** Progress, best moves, best times, and streaks live exclusively on-device in Room SQLite and DataStore.
+- **Optional P2P permissions:** Nearby Wi-Fi / Bluetooth permissions are only requested if you explicitly open **Settings → Direct Bluetooth / Wi-Fi Transfer** to transfer progress to another device.
+
+---
+
+## Offline Progress Transfer
+
+**Settings** includes three completely offline ways to back up or move your progress:
+
+1. **Android OS Auto Backup:** Configured via `android:allowBackup="true"` with `backup_rules.xml` and `data_extraction_rules.xml` covering Room and DataStore.
 2. **JSON Backup & Import (Zero Permissions):**
-   - **Export:** Tap **Settings → Backup** to generate `decant-backup.json` and save or share it via Android's Share Sheet (Drive, Nearby Share, email, local Files).
-   - **Restore:** Tap **Settings → Import Backup**, pick any saved `decant-backup.json`, review the confirmation summary, and replace your local Room state cleanly.
-3. **Direct Bluetooth or Local Wi-Fi Transfer:**
-   - Open **Settings → Direct Bluetooth / Wi-Fi Transfer** on both phones, tap **Receive** on the new device, tap **Find Phone** on the old device, and tap the discovered peer to transfer progress directly.
+   - Tap **Backup** to export `decant-backup.json` via the Android Share Sheet.
+   - Tap **Import Backup** to pick a `.json` file, inspect the confirmation summary (highest unlocked level, completed levels, completed dailies, saved active board), and atomically replace your local Room database inside a `@Transaction`.
+3. **Direct Bluetooth / Local Wi-Fi Transfer:** Optional peer-to-peer sheet using Local Wi-Fi (NSD + TCP socket) or paired Bluetooth Classic RFCOMM—permissions are requested only when explicitly opened.
 
 ---
 
-## 📦 Download & Installation
+## Low-Memory Architecture
 
-> [!IMPORTANT]
-> **Official Distribution Disclaimer:** There is **no other place to download Decant!** besides this official GitHub repository (`https://github.com/znraznra/decant`). It is not distributed on external app stores or third-party APK mirrors—only download releases directly from this repository's **GitHub Releases** page.
-
-### Download via GitHub Releases
-
-1. Open the [**Releases**](https://github.com/znraznra/decant/releases) page of [`znraznra/decant`](https://github.com/znraznra/decant).
-2. Download the latest `.apk` asset attached to the release onto your Android device.
-3. Open your phone's **Files** app and tap the downloaded `.apk` file.
-4. If prompted by Android, enable **Allow from this source** under *Install unknown apps*.
-5. Tap **Install** — Android verifies **Decant!** (`com.znraznra.decant`) and installs it with zero permissions required to play.
+| Component | Implementation | Memory Strategy |
+| :--- | :--- | :--- |
+| **BFS Solver** | Bounded Best-First Search with `IntArray` board states & canonical hashing | Minimal allocations, zero external solver overhead |
+| **Audio** | Procedural 22.05 kHz 16-bit mono PCM via `AudioTrack.MODE_STATIC` | < 90 KB total across all synthesized tactile cues |
+| **JSON Serialization** | Compile-time `kotlinx.serialization` codec (`ProgressTransferCodec`) | Zero runtime reflection overhead |
+| **Celebration** | Compose `Canvas` primitive particle burst | Zero bitmap allocations |
 
 ---
 
-## 🛠️ Build from Source
+## Build from Source
 
 ### Prerequisites
+- JDK 17+
+- Android SDK (compileSdk 36, minSdk 24)
 
-- **Android Studio** (Meerkat / Ladybug or newer) or **Android SDK (API 36)** + **JDK 17**
-
-### Steps
+### Commands
 
 ```bash
-# 1. Clone the repository
+# Clone the official repository
 git clone https://github.com/znraznra/decant.git
 cd decant
 
-# 2. Run all JVM unit tests
+# Run JVM & Robolectric unit tests
 ./gradlew :app:testDebugUnitTest
 
-# 3. Assemble a clean debug APK
+# Build debug APK
 ./gradlew :app:assembleDebug
-# Output: app/build/outputs/apk/debug/app-debug.apk
+```
 
-# 4. (Optional) Assemble a signed release APK (with keystore env vars configured)
-./gradlew :app:assembleRelease
+On Windows:
+
+```bat
+gradlew.bat :app:testDebugUnitTest
+gradlew.bat :app:assembleDebug
 ```
 
 ---
 
-## 🔒 Privacy & Architecture
+## License
 
-- **Package ID:** `com.znraznra.decant`
-- **Architecture:** MVVM (`GameBoardViewModel` + `StateFlow`) + `ProgressRepository` backed by **Room** (progress, daily challenges, active board, difficulty records) and **Preferences DataStore** (audio, haptics, timer, colorblind, theme settings).
-- **Audio Engine:** Pure Kotlin procedural PCM synthesizer (`SoundManager`) avoiding heavyweight media asset overhead.
-- **No Analytics / No Ads / No Account Lock-in.**
-
----
-
-## 📄 License
-
-Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for details.
-
-<div align="center">
-Made with care by <a href="https://github.com/znraznra"><strong>znraznra</strong></a>
-</div>
+Licensed under the [MIT License](LICENSE) © 2026 **znraznra**.
