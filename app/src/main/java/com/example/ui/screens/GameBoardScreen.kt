@@ -68,7 +68,11 @@ import com.example.R
 import com.example.data.prefs.UserPreferences
 import com.example.domain.PuzzleEngine
 import com.example.domain.formatElapsedDuration
+import com.example.ui.components.EarnHintsDialog
 import com.example.ui.components.GestureTutorialOverlay
+import com.example.ui.components.HintFeedbackBanner
+import com.example.ui.components.HintMoveOverlay
+import com.example.ui.components.HintTubeRole
 import com.example.ui.components.PhoneBottomActionDock
 import com.example.ui.components.StuckBanner
 import com.example.ui.components.TabletControlRail
@@ -76,6 +80,7 @@ import com.example.ui.components.VictoryCelebrationOverlay
 import com.example.ui.components.WaterTubeItem
 import com.example.ui.theme.StudioThemeSpec
 import com.example.ui.theme.StudioThemes
+import com.example.ui.viewmodel.EarnHintsUiState
 import com.example.ui.viewmodel.GameBoardViewModel
 import com.example.ui.viewmodel.GameUiState
 import kotlin.math.PI
@@ -94,7 +99,9 @@ fun GameBoardScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val completedProgress by viewModel.completedProgress.collectAsStateWithLifecycle()
     val dailySummary by viewModel.dailyChallengeSummary.collectAsStateWithLifecycle()
+    val earnHintsState by viewModel.earnHintsState.collectAsStateWithLifecycle()
     val theme = StudioThemes.get(uiState.activeTheme)
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -119,11 +126,21 @@ fun GameBoardScreen(
     GameBoardContent(
         uiState = uiState,
         preferences = preferences,
+        earnHintsState = earnHintsState,
+        completedCount = completedProgress.count { it.isCompleted },
+        dailyCheckInAvailable = preferences.lastDailyHintDate != dailySummary.dateKey,
         dailyStreak = dailySummary.currentStreak,
         theme = theme,
         widthSizeClass = widthSizeClass,
         onTubeClick = viewModel::onTubeClick,
         onUndoClick = viewModel::onUndoClick,
+        onHintClick = viewModel::onHintClick,
+        onOpenEarnHints = viewModel::openEarnHintsDialog,
+        onDismissHintFeedback = viewModel::dismissHintFeedback,
+        onDismissEarnHints = viewModel::dismissEarnHintsDialog,
+        onClaimDailyHint = viewModel::claimDailyFreeHint,
+        onMiniTubeClick = viewModel::onMiniPuzzleTubeClick,
+        onResetMiniPuzzle = viewModel::resetMiniPuzzle,
         onRestartClick = viewModel::restartLevel,
         onAddExtraTubeClick = viewModel::onAddExtraTubeClick,
         onShuffleThemeClick = viewModel::onShuffleThemeClick,
@@ -140,11 +157,21 @@ fun GameBoardScreen(
 fun GameBoardContent(
     uiState: GameUiState,
     preferences: UserPreferences,
+    earnHintsState: EarnHintsUiState = EarnHintsUiState(),
+    completedCount: Int = 0,
+    dailyCheckInAvailable: Boolean = true,
     dailyStreak: Int = 0,
     theme: StudioThemeSpec,
     widthSizeClass: WindowWidthSizeClass,
     onTubeClick: (Int) -> Unit,
     onUndoClick: () -> Unit,
+    onHintClick: () -> Unit = {},
+    onOpenEarnHints: () -> Unit = {},
+    onDismissHintFeedback: () -> Unit = {},
+    onDismissEarnHints: () -> Unit = {},
+    onClaimDailyHint: () -> Unit = {},
+    onMiniTubeClick: (Int) -> Unit = {},
+    onResetMiniPuzzle: (Boolean) -> Unit = {},
     onRestartClick: () -> Unit,
     onAddExtraTubeClick: () -> Unit,
     onShuffleThemeClick: () -> Unit,
@@ -213,6 +240,11 @@ fun GameBoardContent(
                         onTubeClick = onTubeClick,
                         modifier = Modifier.weight(1f)
                     )
+                    HintFeedbackBanner(
+                        message = uiState.hintFeedback,
+                        theme = theme,
+                        onDismiss = onDismissHintFeedback
+                    )
                     StuckBanner(
                         visible = !uiState.hasValidMovesLeft && !uiState.isLevelComplete,
                         theme = theme,
@@ -228,6 +260,8 @@ fun GameBoardContent(
                     preferences = preferences,
                     theme = theme,
                     onUndoClick = onUndoClick,
+                    onHintClick = onHintClick,
+                    onOpenEarnHints = onOpenEarnHints,
                     onRestartClick = onRestartClick,
                     onAddExtraTubeClick = onAddExtraTubeClick,
                     onShuffleThemeClick = onShuffleThemeClick,
@@ -268,6 +302,12 @@ fun GameBoardContent(
                         .fillMaxWidth()
                 )
 
+                HintFeedbackBanner(
+                    message = uiState.hintFeedback,
+                    theme = theme,
+                    onDismiss = onDismissHintFeedback
+                )
+
                 StuckBanner(
                     visible = !uiState.hasValidMovesLeft && !uiState.isLevelComplete,
                     theme = theme,
@@ -281,8 +321,10 @@ fun GameBoardContent(
 
                 PhoneBottomActionDock(
                     uiState = uiState,
+                    hintBalance = preferences.hintBalance,
                     theme = theme,
                     onUndoClick = onUndoClick,
+                    onHintClick = onHintClick,
                     onRestartClick = onRestartClick,
                     onAddExtraTubeClick = onAddExtraTubeClick
                 )
@@ -303,6 +345,7 @@ fun GameBoardContent(
                 elapsedTimeMs = uiState.elapsedTimeMs,
                 bestTierTimeMs = uiState.bestTierTimeMs,
                 tierLabel = uiState.tier.label,
+                hintsEarned = uiState.hintsEarnedOnWin,
                 isDailyChallenge = uiState.isDailyChallenge,
                 dailyDisplayDate = uiState.dailyDisplayDate,
                 dailyStreak = dailyStreak,
@@ -311,6 +354,19 @@ fun GameBoardContent(
                 onReplay = onRestartClick
             )
         }
+
+        EarnHintsDialog(
+            state = earnHintsState,
+            hintBalance = preferences.hintBalance,
+            dailyCheckInAvailable = dailyCheckInAvailable,
+            completedCount = completedCount,
+            colorblindEnabled = preferences.colorblindEnabled,
+            theme = theme,
+            onClaimDailyHint = onClaimDailyHint,
+            onMiniTubeClick = onMiniTubeClick,
+            onResetMiniPuzzle = onResetMiniPuzzle,
+            onDismiss = onDismissEarnHints
+        )
     }
 }
 
@@ -523,12 +579,18 @@ private fun PuzzleStageArea(
                 ) {
                     rowTubes.forEach { tube ->
                         val idx = globalIndex++
+                        val hintRole = when (idx) {
+                            uiState.activeHint?.fromIndex -> HintTubeRole.SOURCE
+                            uiState.activeHint?.toIndex -> HintTubeRole.TARGET
+                            else -> null
+                        }
                         WaterTubeItem(
                             index = idx,
                             tube = tube,
                             theme = theme,
                             isSelected = uiState.selectedTubeIndex == idx,
                             isValidTarget = idx in uiState.validTargetIndices,
+                            hintRole = hintRole,
                             shakeTrigger = if (uiState.invalidShakeIndex == idx) uiState.invalidShakeTick else 0,
                             pourAnimation = uiState.pourAnimation,
                             colorblindEnabled = colorblindEnabled,
@@ -551,12 +613,14 @@ private fun PuzzleStageArea(
             !uiState.isDailyChallenge &&
             uiState.moveCount == 0 &&
             !uiState.isLevelComplete &&
+            uiState.activeHint == null &&
             uiState.pourAnimation == null
         val tutorialMove = remember(tubes, uiState.selectedTubeIndex, showTutorial) {
             if (showTutorial) PuzzleEngine.findTutorialMove(tubes, uiState.selectedTubeIndex) else null
         }
 
         val anim = uiState.pourAnimation
+        val hint = uiState.activeHint
         if (anim != null) {
             val fromPos = tubeLipCenters[anim.fromIndex]
             val toPos = tubeLipCenters[anim.toIndex]
@@ -567,6 +631,17 @@ private fun PuzzleStageArea(
                     to = toPos,
                     color = colorSpec.topColor,
                     progress = anim.progress
+                )
+            }
+        } else if (hint != null) {
+            val fromPos = tubeLipCenters[hint.fromIndex]
+            val toPos = tubeLipCenters[hint.toIndex]
+            if (fromPos != null && toPos != null) {
+                HintMoveOverlay(
+                    fromLip = fromPos,
+                    toLip = toPos,
+                    isSourceSelected = uiState.selectedTubeIndex == hint.fromIndex,
+                    theme = theme
                 )
             }
         } else if (tutorialMove != null) {

@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 
 object ProgressTransferCodec {
 
-    const val CURRENT_SCHEMA_VERSION = 2
+    const val CURRENT_SCHEMA_VERSION = 3
     const val APP_ID = "decant"
     const val MAX_BACKUP_BYTES = 1024 * 1024
 
@@ -95,7 +95,9 @@ object ProgressTransferCodec {
             bestTierTimes = cleanTierTimes,
             activeSession = cleanSession,
             dailyChallenges = cleanDailyRows,
-            pinnedThemeOrdinal = decoded.pinnedThemeOrdinal.coerceIn(0, StudioThemeId.entries.lastIndex)
+            pinnedThemeOrdinal = decoded.pinnedThemeOrdinal.coerceIn(0, StudioThemeId.entries.lastIndex),
+            hintBalance = decoded.hintBalance.coerceAtLeast(0),
+            bonusPuzzlesSolved = decoded.bonusPuzzlesSolved.coerceAtLeast(0)
         )
     }
 
@@ -157,6 +159,9 @@ object ProgressTransferCodec {
             randomizeThemePerLevel = if (useIncomingPrefs) incoming.randomizeThemePerLevel else local.randomizeThemePerLevel,
             timerEnabled = if (useIncomingPrefs) incoming.timerEnabled else local.timerEnabled,
             pinnedThemeOrdinal = if (useIncomingPrefs) incoming.pinnedThemeOrdinal else local.pinnedThemeOrdinal,
+            hintBalance = maxOf(local.hintBalance, incoming.hintBalance),
+            lastDailyHintDate = maxOf(local.lastDailyHintDate, incoming.lastDailyHintDate),
+            bonusPuzzlesSolved = maxOf(local.bonusPuzzlesSolved, incoming.bonusPuzzlesSolved),
             exportedAtMs = maxOf(local.exportedAtMs, incoming.exportedAtMs)
         )
     }

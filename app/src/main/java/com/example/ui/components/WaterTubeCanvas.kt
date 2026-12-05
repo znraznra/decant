@@ -63,6 +63,11 @@ private val GLASS_REFLECTION_COLORS = listOf(
 )
 private val EXTRA_TUBE_DASH = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
 
+enum class HintTubeRole {
+    SOURCE,
+    TARGET
+}
+
 @Composable
 fun WaterTubeItem(
     index: Int,
@@ -70,6 +75,7 @@ fun WaterTubeItem(
     theme: StudioThemeSpec,
     isSelected: Boolean,
     isValidTarget: Boolean = false,
+    hintRole: HintTubeRole? = null,
     shakeTrigger: Int,
     pourAnimation: PourAnimationState?,
     colorblindEnabled: Boolean,
@@ -150,6 +156,7 @@ fun WaterTubeItem(
                 theme = theme,
                 isSelected = isSelected,
                 isValidTarget = isValidTarget,
+                hintRole = hintRole,
                 pourAnimation = pourAnimation,
                 colorblindEnabled = colorblindEnabled
             )
@@ -165,6 +172,7 @@ private fun DrawScope.drawWaterTube(
     theme: StudioThemeSpec,
     isSelected: Boolean,
     isValidTarget: Boolean,
+    hintRole: HintTubeRole?,
     pourAnimation: PourAnimationState?,
     colorblindEnabled: Boolean
 ) {
@@ -202,14 +210,17 @@ private fun DrawScope.drawWaterTube(
         )
     )
 
-    // Soft ambient glow when selected, valid pour target, or completed
-    if (isSelected || isValidTarget || tube.isCompleted) {
+    // Soft ambient glow when selected, hinted, valid pour target, or completed
+    if (isSelected || hintRole != null || isValidTarget || tube.isCompleted) {
         val glowColor = when {
+            hintRole == HintTubeRole.TARGET -> theme.tubeCompletedGlow
+            hintRole == HintTubeRole.SOURCE -> theme.accent
             tube.isCompleted -> theme.tubeCompletedGlow
             isSelected -> theme.tubeSelectedStroke
             else -> theme.accent
         }
         val glowAlpha = when {
+            hintRole != null -> if (theme.isDark) 0.30f else 0.22f
             isSelected || tube.isCompleted -> if (theme.isDark) 0.26f else 0.16f
             else -> if (theme.isDark) 0.14f else 0.09f
         }
@@ -330,11 +341,13 @@ private fun DrawScope.drawWaterTube(
 
     // Tube outer glass stroke
     val borderColor = when {
+        hintRole == HintTubeRole.TARGET -> theme.tubeCompletedGlow
+        hintRole == HintTubeRole.SOURCE -> theme.accent
         isSelected -> theme.tubeSelectedStroke
         tube.isCompleted -> theme.tubeCompletedGlow
         else -> theme.tubeStroke
     }
-    val strokeWidth = if (isSelected || tube.isCompleted) 2.6.dp.toPx() else 1.8.dp.toPx()
+    val strokeWidth = if (isSelected || hintRole != null || tube.isCompleted) 2.6.dp.toPx() else 1.8.dp.toPx()
     val dashEffect = if (tube.isExtraTube && tube.isEmpty && !isSelected) EXTRA_TUBE_DASH else null
 
     drawPath(

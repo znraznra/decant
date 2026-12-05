@@ -15,6 +15,10 @@ import com.example.data.transfer.PeerTransferEngine
 import com.example.domain.DailyChallengeCardSummary
 import com.example.domain.DifficultyTier
 import com.example.domain.DiscoveredPeer
+import com.example.domain.HINT_REWARD_DAILY_CHECKIN
+import com.example.domain.HINT_REWARD_MINI_PUZZLE
+import com.example.domain.HintMove
+import com.example.domain.HintSearchResult
 import com.example.domain.ImportSummary
 import com.example.domain.LevelDifficultySpec
 import com.example.domain.LevelSpec
@@ -68,11 +72,25 @@ data class GameUiState(
     val pourAnimation: PourAnimationState? = null,
     val isDailyChallenge: Boolean = false,
     val dailyDateKey: String? = null,
-    val dailyDisplayDate: String = ""
+    val dailyDisplayDate: String = "",
+    val activeHint: HintMove? = null,
+    val isComputingHint: Boolean = false,
+    val hintFeedback: String? = null,
+    val hintsEarnedOnWin: Int = 0
 ) {
     val totalTubeCount: Int get() = tubes.size
     val canUndo: Boolean get() = undoStack.isNotEmpty() && remainingUndos > 0
 }
+
+data class EarnHintsUiState(
+    val isVisible: Boolean = false,
+    val miniTubes: List<TubeModel> = emptyList(),
+    val miniInitialTubes: List<TubeModel> = emptyList(),
+    val miniSelectedIndex: Int? = null,
+    val miniMoveCount: Int = 0,
+    val miniSolvedAwarded: Boolean = false,
+    val feedbackMessage: String? = null
+)
 
 class GameBoardViewModel(
     private val repository: GameProgressStore,
@@ -138,6 +156,9 @@ class GameBoardViewModel(
 
     private val _pendingBackupPreview = MutableStateFlow<ProgressTransferPayload?>(null)
     val pendingBackupPreview: StateFlow<ProgressTransferPayload?> = _pendingBackupPreview.asStateFlow()
+
+    private val _earnHintsState = MutableStateFlow(EarnHintsUiState())
+    val earnHintsState: StateFlow<EarnHintsUiState> = _earnHintsState.asStateFlow()
 
     private var hasInitialized = false
     private var initialLevelNumber: Int = 0
@@ -478,6 +499,220 @@ class GameBoardViewModel(
         )
     }
 
+    fun onHintClick() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLevelComplete || state.pourAnimation != null || state.isComputingHint) return
+
+        val prefs = preferences.value
+        val existingHint = state.activeHint
+        if (existingHint != null) {
+            soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
+            if (state.selectedTubeIndex != existingHint.fromIndex &&
+                existingHint.fromIndex in state.tubes.indices
+            ) {
+                _uiState.update {
+                    it.copy(
+                        selectedTubeIndex = existingHint.fromIndex,
+                        validTargetIndices = computeValidTargets(state.tubes, existingHint.fromIndex),
+                        hintFeedback = null
+                    )
+                }
+            }
+            return
+        }
+
+        if (prefs.hintBalance <= 0) {
+            openEarnHintsDialog()
+            return
+        }
+
+        val boardSnapshot = state.tubes
+        _uiState.update { it.copy(isComputingHint = true, hintFeedback = null) }
+
+        viewModelScope.launch {
+            val result = withContext(computationDispatcher) {
+                PuzzleEngine.findHintMove(boardSnapshot)
+            }
+            val latest = _uiState.value
+            if (latest.tubes != boardSnapshot || latest.isLevelComplete) {
+                _uiState.update { it.copy(isComputingHint = false) }
+                return@launch
+            }
+            when (result) {
+                is HintSearchResult.SuggestedMove -> {
+                    val spent = repository.consumeHint()
+                    if (!spent) {
+                        _uiState.update { it.copy(isComputingHint = false) }
+                        openEarnHintsDialog()
+                        return@launch
+                    }
+                    val latestPrefs = preferences.value
+                    soundEngine.playSelect(latestPrefs.soundEnabled, latestPrefs.hapticsEnabled)
+                    _uiState.update {
+                        it.copy(
+                            isComputingHint = false,
+                            activeHint = HintMove(result.fromIndex, result.toIndex),
+                            selectedTubeIndex = result.fromIndex,
+                            validTargetIndices = computeValidTargets(latest.tubes, result.fromIndex),
+                            hintFeedback = null
+                        )
+                    }
+                }
+                HintSearchResult.DeadEnd -> {
+                    val latestPrefs = preferences.value
+                    soundEngine.playError(latestPrefs.soundEnabled, latestPrefs.hapticsEnabled)
+                    _uiState.update {
+                        it.copy(
+                            isComputingHint = false,
+                            hintFeedback = "Dead end! Undo, Restart, or +1 Tube (no hint used)."
+                        )
+                    }
+                }
+                HintSearchResult.NoMovesLeft -> {
+                    _uiState.update {
+                        it.copy(
+                            isComputingHint = false,
+                            hintFeedback = "No valid pours left (no hint used)."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissHintFeedback() {
+        _uiState.update { it.copy(hintFeedback = null) }
+    }
+
+    fun openEarnHintsDialog() {
+        val prefs = preferences.value
+        soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
+        viewModelScope.launch {
+            val seedIdx = preferences.value.bonusPuzzlesSolved
+            val mini = withContext(computationDispatcher) {
+                PuzzleEngine.generateMiniBonusPuzzle(seedIdx)
+            }
+            _earnHintsState.value = EarnHintsUiState(
+                isVisible = true,
+                miniTubes = mini,
+                miniInitialTubes = mini,
+                miniSelectedIndex = null,
+                miniMoveCount = 0,
+                miniSolvedAwarded = false,
+                feedbackMessage = null
+            )
+        }
+    }
+
+    fun dismissEarnHintsDialog() {
+        _earnHintsState.update { it.copy(isVisible = false, feedbackMessage = null) }
+    }
+
+    fun claimDailyFreeHint() {
+        val today = dateProvider()
+        viewModelScope.launch {
+            val claimed = repository.claimDailyFreeHint(today, HINT_REWARD_DAILY_CHECKIN)
+            val prefs = preferences.value
+            if (claimed) {
+                soundEngine.playLevelComplete(prefs.soundEnabled, prefs.hapticsEnabled)
+                _earnHintsState.update {
+                    it.copy(feedbackMessage = "Daily Flask claimed! +$HINT_REWARD_DAILY_CHECKIN Hint added.")
+                }
+            } else {
+                _earnHintsState.update {
+                    it.copy(feedbackMessage = "Daily Flask already claimed today. Come back tomorrow!")
+                }
+            }
+        }
+    }
+
+    fun onMiniPuzzleTubeClick(index: Int) {
+        val mini = _earnHintsState.value
+        if (!mini.isVisible || mini.miniSolvedAwarded || index !in mini.miniTubes.indices) return
+        val prefs = preferences.value
+        val selected = mini.miniSelectedIndex
+
+        if (selected == null) {
+            if (!mini.miniTubes[index].isEmpty) {
+                soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
+                _earnHintsState.update { it.copy(miniSelectedIndex = index, feedbackMessage = null) }
+            }
+            return
+        }
+        if (selected == index) {
+            soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
+            _earnHintsState.update { it.copy(miniSelectedIndex = null) }
+            return
+        }
+
+        val outcome = PuzzleEngine.computePour(mini.miniTubes, selected, index)
+        if (outcome == null) {
+            soundEngine.playError(prefs.soundEnabled, prefs.hapticsEnabled)
+            _earnHintsState.update { it.copy(miniSelectedIndex = null) }
+            return
+        }
+
+        val solved = PuzzleEngine.isLevelSolved(outcome.updatedTubes)
+        if (!solved) {
+            val fillRatio = outcome.updatedTubes[index].segments.size.toFloat() / TUBE_CAPACITY.toFloat()
+            soundEngine.playPour(fillRatio, prefs.soundEnabled, prefs.hapticsEnabled)
+            _earnHintsState.update {
+                it.copy(
+                    miniTubes = outcome.updatedTubes,
+                    miniSelectedIndex = null,
+                    miniMoveCount = it.miniMoveCount + 1
+                )
+            }
+        } else {
+            soundEngine.playLevelComplete(prefs.soundEnabled, prefs.hapticsEnabled)
+            _earnHintsState.update {
+                it.copy(
+                    miniTubes = outcome.updatedTubes,
+                    miniSelectedIndex = null,
+                    miniMoveCount = it.miniMoveCount + 1,
+                    miniSolvedAwarded = true,
+                    feedbackMessage = "Potion sorted! +$HINT_REWARD_MINI_PUZZLE Hint earned!"
+                )
+            }
+            viewModelScope.launch {
+                repository.rewardMiniBonusPuzzle(HINT_REWARD_MINI_PUZZLE)
+            }
+        }
+    }
+
+    fun resetMiniPuzzle(newBoard: Boolean = false) {
+        val current = _earnHintsState.value
+        val prefs = preferences.value
+        soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
+        if (!newBoard && current.miniInitialTubes.isNotEmpty() && !current.miniSolvedAwarded) {
+            _earnHintsState.update {
+                it.copy(
+                    miniTubes = current.miniInitialTubes,
+                    miniSelectedIndex = null,
+                    miniMoveCount = 0,
+                    feedbackMessage = null
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val seedIdx = preferences.value.bonusPuzzlesSolved
+            val nextMini = withContext(computationDispatcher) {
+                PuzzleEngine.generateMiniBonusPuzzle(seedIdx)
+            }
+            _earnHintsState.update {
+                it.copy(
+                    miniTubes = nextMini,
+                    miniInitialTubes = nextMini,
+                    miniSelectedIndex = null,
+                    miniMoveCount = 0,
+                    miniSolvedAwarded = false,
+                    feedbackMessage = null
+                )
+            }
+        }
+    }
+
     private fun computeValidTargets(tubes: List<TubeModel>, sourceIndex: Int): Set<Int> {
         val source = tubes.getOrNull(sourceIndex) ?: return emptySet()
         return tubes.indices.filterTo(mutableSetOf()) { targetIdx ->
@@ -508,6 +743,8 @@ class GameBoardViewModel(
                 it.copy(
                     selectedTubeIndex = null,
                     validTargetIndices = emptySet(),
+                    activeHint = null,
+                    hintFeedback = null,
                     pourAnimation = PourAnimationState(
                         fromIndex = fromIndex,
                         toIndex = toIndex,
@@ -545,6 +782,7 @@ class GameBoardViewModel(
 
             var isNewBestMoves = false
             var isNewBestTime = false
+            var hintsEarned = 0
             val currentSnapshot = _uiState.value
             var updatedBestTierTime = currentSnapshot.bestTierTimeMs
             if (solved) {
@@ -570,6 +808,7 @@ class GameBoardViewModel(
                     isNewBestMoves = result.isNewBestMoves
                     isNewBestTime = result.isNewBestTime
                     updatedBestTierTime = result.bestTierTimeMs ?: updatedBestTierTime
+                    hintsEarned = result.hintsEarned
                 }
             }
 
@@ -584,6 +823,7 @@ class GameBoardViewModel(
                     isNewBestMoves = isNewBestMoves,
                     isNewBestTime = isNewBestTime,
                     bestTierTimeMs = updatedBestTierTime,
+                    hintsEarnedOnWin = hintsEarned,
                     hasValidMovesLeft = movesLeft
                 )
             }
@@ -658,6 +898,10 @@ class GameBoardViewModel(
                 isNewBestMoves = false,
                 isNewBestTime = false,
                 elapsedTimeMs = 0L,
+                activeHint = null,
+                isComputingHint = false,
+                hintFeedback = null,
+                hintsEarnedOnWin = 0,
                 hasValidMovesLeft = PuzzleEngine.hasAnyValidMoves(resetTubes)
             )
         }
@@ -681,6 +925,8 @@ class GameBoardViewModel(
                 extraTubeUsed = true,
                 selectedTubeIndex = null,
                 validTargetIndices = emptySet(),
+                activeHint = null,
+                hintFeedback = null,
                 hasValidMovesLeft = true
             )
         }

@@ -134,8 +134,10 @@ fun StuckBanner(
 @Composable
 fun PhoneBottomActionDock(
     uiState: GameUiState,
+    hintBalance: Int,
     theme: StudioThemeSpec,
     onUndoClick: () -> Unit,
+    onHintClick: () -> Unit,
     onRestartClick: () -> Unit,
     onAddExtraTubeClick: () -> Unit
 ) {
@@ -150,38 +152,52 @@ fun PhoneBottomActionDock(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DockActionItem(
                 painter = painterResource(R.drawable.ic_undo),
-                label = if (uiState.remainingUndos == 0) "Undo 0/$MAX_UNDO_PER_STAGE" else "Undo",
-                badgeCount = uiState.remainingUndos,
+                label = if (uiState.remainingUndos == 0) "Undo 0" else "Undo",
+                badgeText = if (uiState.remainingUndos > 0) uiState.remainingUndos.coerceAtMost(99).toString() else null,
                 enabled = uiState.canUndo && uiState.pourAnimation == null,
                 theme = theme,
                 testTag = "undo_button",
-                onClick = onUndoClick
+                onClick = onUndoClick,
+                modifier = Modifier.weight(1f)
+            )
+
+            DockActionItem(
+                painter = painterResource(R.drawable.ic_lightbulb),
+                label = if (hintBalance > 0) "Hint" else "Get Hints",
+                badgeText = if (hintBalance > 0) hintBalance.coerceAtMost(99).toString() else "+",
+                enabled = !uiState.isLevelComplete && uiState.pourAnimation == null && !uiState.isComputingHint,
+                theme = theme,
+                testTag = "hint_button",
+                onClick = onHintClick,
+                modifier = Modifier.weight(1f)
             )
 
             DockActionItem(
                 painter = rememberVectorPainter(Icons.Default.Refresh),
-                label = "Restart Level",
-                badgeCount = 0,
+                label = "Restart",
+                badgeText = null,
                 enabled = uiState.pourAnimation == null,
                 theme = theme,
                 testTag = "restart_button",
-                onClick = onRestartClick
+                onClick = onRestartClick,
+                modifier = Modifier.weight(1f)
             )
 
             DockActionItem(
                 painter = painterResource(R.drawable.ic_add_circle),
                 label = if (uiState.extraTubeUsed) "Used" else "+1 Tube",
-                badgeCount = 0,
+                badgeText = null,
                 enabled = !uiState.extraTubeUsed && uiState.pourAnimation == null,
                 theme = theme,
                 testTag = "extra_tube_button",
-                onClick = onAddExtraTubeClick
+                onClick = onAddExtraTubeClick,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -191,40 +207,49 @@ fun PhoneBottomActionDock(
 private fun DockActionItem(
     painter: Painter,
     label: String,
-    badgeCount: Int,
+    badgeText: String?,
     enabled: Boolean,
     theme: StudioThemeSpec,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = theme.accentSoft,
             contentColor = theme.accent,
             disabledContainerColor = theme.accentSoft.copy(alpha = 0.35f),
             disabledContentColor = theme.textSecondary.copy(alpha = 0.45f)
         ),
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag(testTag)
     ) {
-        BadgedBox(
-            badge = {
-                if (badgeCount > 0) {
-                    Badge(containerColor = theme.accent, contentColor = theme.onAccent) {
-                        Text(badgeCount.coerceAtMost(99).toString())
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            BadgedBox(
+                badge = {
+                    if (badgeText != null) {
+                        Badge(containerColor = theme.accent, contentColor = theme.onAccent) {
+                            Text(badgeText)
+                        }
                     }
                 }
+            ) {
+                Icon(painter = painter, contentDescription = label, modifier = Modifier.size(19.dp))
             }
-        ) {
-            Icon(painter = painter, contentDescription = label, modifier = Modifier.size(19.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1
+            )
         }
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(text = label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
@@ -234,6 +259,8 @@ fun TabletControlRail(
     preferences: UserPreferences,
     theme: StudioThemeSpec,
     onUndoClick: () -> Unit,
+    onHintClick: () -> Unit,
+    onOpenEarnHints: () -> Unit,
     onRestartClick: () -> Unit,
     onAddExtraTubeClick: () -> Unit,
     onShuffleThemeClick: () -> Unit,
@@ -291,6 +318,35 @@ fun TabletControlRail(
                 Icon(painter = painterResource(R.drawable.ic_undo), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Undo (${uiState.remainingUndos}/$MAX_UNDO_PER_STAGE)")
+            }
+
+            FilledTonalButton(
+                onClick = onHintClick,
+                enabled = !uiState.isLevelComplete && uiState.pourAnimation == null && !uiState.isComputingHint,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = theme.accentSoft,
+                    contentColor = theme.accent
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("hint_button")
+            ) {
+                Icon(painter = painterResource(R.drawable.ic_lightbulb), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (preferences.hintBalance > 0) "Hint (${preferences.hintBalance})" else "Get More Hints (+)")
+            }
+
+            if (preferences.hintBalance > 0) {
+                TextButton(
+                    onClick = onOpenEarnHints,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("earn_hints_rail_button")
+                ) {
+                    Text("Earn More Hints", color = theme.accent)
+                }
             }
 
             FilledTonalButton(
@@ -664,6 +720,7 @@ fun VictoryCelebrationOverlay(
     elapsedTimeMs: Long = 0L,
     bestTierTimeMs: Long? = null,
     tierLabel: String = "",
+    hintsEarned: Int = 0,
     isDailyChallenge: Boolean = false,
     dailyDisplayDate: String = "",
     dailyStreak: Int = 0,
@@ -766,6 +823,22 @@ fun VictoryCelebrationOverlay(
                             text = badgeLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = theme.tubeCompletedGlow
+                        )
+                    }
+                }
+
+                if (hintsEarned > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(theme.accentSoft)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("victory_hints_earned_badge")
+                    ) {
+                        Text(
+                            text = if (hintsEarned == 1) "+1 Hint Earned!" else "+$hintsEarned Hints Earned!",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = theme.accent
                         )
                     }
                 }

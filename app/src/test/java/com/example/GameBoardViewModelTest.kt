@@ -11,7 +11,13 @@ import com.example.data.prefs.UserPreferences
 import com.example.data.transfer.ProgressTransferCodec
 import com.example.domain.BackupActiveSession
 import com.example.domain.DailyChallengeSpec
+import com.example.domain.DEFAULT_HINT_BALANCE
 import com.example.domain.DifficultyTier
+import com.example.domain.HINT_REWARD_DAILY_CHALLENGE
+import com.example.domain.HINT_REWARD_DAILY_CHECKIN
+import com.example.domain.HINT_REWARD_LEVEL_INTERVAL
+import com.example.domain.HINT_REWARD_MINI_PUZZLE
+import com.example.domain.HintSearchResult
 import com.example.domain.ImportSummary
 import com.example.domain.LevelCompletionResult
 import com.example.domain.MAX_UNDO_PER_STAGE
@@ -649,6 +655,154 @@ class GameBoardViewModelTest {
         assertTrue(restarted.undoStack.isEmpty())
     }
 
+    @Test
+    fun hint_spendsOneHint_highlightsValidMove_andClearsAfterPour() = runTest {
+        advanceUntilIdle()
+        viewModel.loadLevel(3)
+        advanceUntilIdle()
+
+        assertEquals(DEFAULT_HINT_BALANCE, viewModel.preferences.value.hintBalance)
+        assertNull(viewModel.uiState.value.activeHint)
+
+        // Request hint -> spends 1 hint, highlights activeHint, selects source tube
+        viewModel.onHintClick()
+        advanceUntilIdle()
+
+        val afterHint = viewModel.uiState.value
+        assertEquals(DEFAULT_HINT_BALANCE - 1, viewModel.preferences.value.hintBalance)
+        val hint = afterHint.activeHint
+        assertTrue(hint != null)
+        assertEquals(hint!!.fromIndex, afterHint.selectedTubeIndex)
+        assertTrue(hint.toIndex in afterHint.validTargetIndices)
+
+        // Calling onHintClick again while activeHint is displayed does not double-spend
+        viewModel.onHintClick()
+        advanceUntilIdle()
+        assertEquals(DEFAULT_HINT_BALANCE - 1, viewModel.preferences.value.hintBalance)
+
+        // Executing the hinted pour clears activeHint
+        viewModel.onTubeClick(hint.toIndex)
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.activeHint)
+        assertEquals(1, viewModel.uiState.value.moveCount)
+    }
+
+    @Test
+    fun hint_onDeadEndBoard_warnsWithoutConsumingHint_andZeroBalanceOpensEarnDialog() = runTest {
+        val deadEndTubes = listOf(
+            TubeModel(id = 0, segments = listOf(0, 1, 0, 1)),
+            TubeModel(id = 1, segments = listOf(1, 0, 1))
+        )
+        store.saveActiveSession(
+            currentLevel = 4,
+            theme = StudioThemeId.CLEAN_GLASS,
+            tubes = deadEndTubes,
+            undoStack = emptyList(),
+            extraTubeUsed = false,
+            moveCount = 2
+        )
+        val vm = GameBoardViewModel(
+            repository = store,
+            soundEngine = soundRecorder,
+            pourAnimationDurationMs = 0L,
+            computationDispatcher = testDispatcher
+        )
+        advanceUntilIdle()
+
+        val initialBalance = vm.preferences.value.hintBalance
+        vm.onHintClick()
+        advanceUntilIdle()
+
+        assertEquals(initialBalance, vm.preferences.value.hintBalance)
+        assertNull(vm.uiState.value.activeHint)
+        assertTrue(vm.uiState.value.hintFeedback?.contains("no hint used", ignoreCase = true) == true)
+
+        // Drain remaining hints to 0 and verify onHintClick opens EarnHintsDialog
+        store.setHintBalanceForTest(0)
+        vm.loadLevel(1)
+        advanceUntilIdle()
+        assertEquals(0, vm.preferences.value.hintBalance)
+
+        vm.onHintClick()
+        advanceUntilIdle()
+        assertTrue(vm.earnHintsState.value.isVisible)
+        assertEquals(0, vm.preferences.value.hintBalance)
+    }
+
+    @Test
+    fun earnHints_rewardsFromDailyCheckIn_miniBonusPuzzle_levelMilestones_andDailyChallenge() = runTest {
+        val fixedDate = "2026-12-03"
+        val vm = GameBoardViewModel(
+            repository = store,
+            soundEngine = soundRecorder,
+            pourAnimationDurationMs = 0L,
+            computationDispatcher = testDispatcher,
+            dateProvider = { fixedDate }
+        )
+        advanceUntilIdle()
+
+        val startBalance = vm.preferences.value.hintBalance
+        vm.openEarnHintsDialog()
+        advanceUntilIdle()
+        assertTrue(vm.earnHintsState.value.isVisible)
+
+        // 1. Daily Free Flask grants +1 once per calendar day
+        vm.claimDailyFreeHint()
+        advanceUntilIdle()
+        assertEquals(startBalance + HINT_REWARD_DAILY_CHECKIN, vm.preferences.value.hintBalance)
+
+        vm.claimDailyFreeHint()
+        advanceUntilIdle()
+        assertEquals(startBalance + HINT_REWARD_DAILY_CHECKIN, vm.preferences.value.hintBalance)
+
+        // 2. Completing a Daily Challenge grants +2 Hints on first clear
+        val nearlySolvedDaily = listOf(
+            TubeModel(id = 0, segments = listOf(0, 0, 0)),
+            TubeModel(id = 1, segments = listOf(0)),
+            TubeModel(id = 2, segments = emptyList())
+        )
+        store.seedDailyForTest(fixedDate, nearlySolvedDaily)
+        vm.startDailyChallenge()
+        advanceUntilIdle()
+        vm.onTubeClick(1)
+        vm.onTubeClick(0)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isLevelComplete)
+        assertEquals(HINT_REWARD_DAILY_CHALLENGE, vm.uiState.value.hintsEarnedOnWin)
+        assertEquals(
+            startBalance + HINT_REWARD_DAILY_CHECKIN + HINT_REWARD_DAILY_CHALLENGE,
+            vm.preferences.value.hintBalance
+        )
+
+        // 3. Clearing every 3 unique standard levels grants +1 Hint
+        val beforeMilestones = vm.preferences.value.hintBalance
+        val result1 = store.markLevelCompleted(1, 5)
+        val result2 = store.markLevelCompleted(2, 6)
+        val result3 = store.markLevelCompleted(3, 7)
+        advanceUntilIdle()
+        assertEquals(0, result1.hintsEarned)
+        assertEquals(0, result2.hintsEarned)
+        assertEquals(1, result3.hintsEarned)
+        assertEquals(beforeMilestones + 1, vm.preferences.value.hintBalance)
+
+        // 4. Solving the interactive mini bonus puzzle rewards +1 Hint & increments bonusPuzzlesSolved
+        val beforeBonus = vm.preferences.value.hintBalance
+        val bonusCountBefore = vm.preferences.value.bonusPuzzlesSolved
+        var guardSteps = 0
+        while (!vm.earnHintsState.value.miniSolvedAwarded && guardSteps < 40) {
+            val suggestion = PuzzleEngine.findHintMove(vm.earnHintsState.value.miniTubes)
+            assertTrue("Mini puzzle must remain solvable", suggestion is HintSearchResult.SuggestedMove)
+            val move = suggestion as HintSearchResult.SuggestedMove
+            vm.onMiniPuzzleTubeClick(move.fromIndex)
+            vm.onMiniPuzzleTubeClick(move.toIndex)
+            guardSteps++
+        }
+        advanceUntilIdle()
+        assertTrue(vm.earnHintsState.value.miniSolvedAwarded)
+        assertEquals(beforeBonus + HINT_REWARD_MINI_PUZZLE, vm.preferences.value.hintBalance)
+        assertEquals(bonusCountBefore + 1, vm.preferences.value.bonusPuzzlesSolved)
+    }
+
     private class RecordingSoundFeedback : SoundFeedback {
         val selectCalls = mutableListOf<Pair<Boolean, Boolean>>()
         val pourCalls = mutableListOf<Triple<Float, Boolean, Boolean>>()
@@ -736,6 +890,7 @@ class GameBoardViewModelTest {
             elapsedTimeMs: Long
         ): LevelCompletionResult {
             val existing = progressState.value.firstOrNull { it.levelNumber == levelNumber }
+            val isFirstClear = existing?.isCompleted != true
             val isNewBestMoves = existing?.bestMoves == null || moves < existing.bestMoves
             val bestMoves = if (existing?.bestMoves == null) moves else minOf(existing.bestMoves, moves)
             val validTime = elapsedTimeMs.takeIf { it > 0L }
@@ -748,12 +903,22 @@ class GameBoardViewModelTest {
                 LevelProgressEntity(levelNumber, true, bestMoves, 1000L, bestLevelTime)
             progressState.value = updated
 
+            var hintsEarned = 0
+            if (isFirstClear) {
+                val clearedCount = updated.count { it.isCompleted }
+                if (clearedCount > 0 && clearedCount % HINT_REWARD_LEVEL_INTERVAL == 0) {
+                    prefsState.value = prefsState.value.copy(hintBalance = prefsState.value.hintBalance + 1)
+                    hintsEarned = 1
+                }
+            }
+
             val (tier, _) = PuzzleEngine.difficultyForLevel(levelNumber)
             val tierResult = recordTierBest(tier, validTime, levelNumber)
             return LevelCompletionResult(
                 isNewBestMoves = isNewBestMoves,
                 isNewBestTime = tierResult.first,
-                bestTierTimeMs = tierResult.second
+                bestTierTimeMs = tierResult.second,
+                hintsEarned = hintsEarned
             )
         }
 
@@ -828,6 +993,7 @@ class GameBoardViewModelTest {
             elapsedTimeMs: Long
         ): LevelCompletionResult {
             val existing = dailySnapshots[dateKey] ?: return LevelCompletionResult(false)
+            val isFirstClear = !existing.isCompleted
             val isNewBest = existing.bestMoves == null || moves < existing.bestMoves
             val best = if (existing.bestMoves == null) moves else minOf(existing.bestMoves, moves)
             dailySnapshots[dateKey] = existing.copy(
@@ -835,12 +1001,20 @@ class GameBoardViewModelTest {
                 bestMoves = best,
                 elapsedTimeMs = elapsedTimeMs
             )
+            var hintsEarned = 0
+            if (isFirstClear) {
+                prefsState.value = prefsState.value.copy(
+                    hintBalance = prefsState.value.hintBalance + HINT_REWARD_DAILY_CHALLENGE
+                )
+                hintsEarned = HINT_REWARD_DAILY_CHALLENGE
+            }
             syncDailyEntitiesFlow()
             val tierResult = recordTierBest(existing.tier, elapsedTimeMs.takeIf { it > 0L }, 0)
             return LevelCompletionResult(
                 isNewBestMoves = isNewBest,
                 isNewBestTime = tierResult.first,
-                bestTierTimeMs = tierResult.second
+                bestTierTimeMs = tierResult.second,
+                hintsEarned = hintsEarned
             )
         }
 
@@ -997,5 +1171,53 @@ class GameBoardViewModelTest {
         override suspend fun setRandomizeThemePerLevel(enabled: Boolean) { prefsState.value = prefsState.value.copy(randomizeThemePerLevel = enabled) }
         override suspend fun setTimerEnabled(enabled: Boolean) { prefsState.value = prefsState.value.copy(timerEnabled = enabled) }
         override suspend fun setPinnedTheme(theme: StudioThemeId) { prefsState.value = prefsState.value.copy(pinnedTheme = theme) }
+
+        override suspend fun consumeHint(): Boolean {
+            val curr = prefsState.value.hintBalance
+            if (curr <= 0) return false
+            prefsState.value = prefsState.value.copy(hintBalance = curr - 1)
+            return true
+        }
+
+        override suspend fun claimDailyFreeHint(dateKey: String, amount: Int): Boolean {
+            if (prefsState.value.lastDailyHintDate == dateKey) return false
+            prefsState.value = prefsState.value.copy(
+                hintBalance = prefsState.value.hintBalance + amount,
+                lastDailyHintDate = dateKey
+            )
+            return true
+        }
+
+        override suspend fun rewardMiniBonusPuzzle(amount: Int): Int {
+            val updated = prefsState.value.hintBalance + amount
+            prefsState.value = prefsState.value.copy(
+                hintBalance = updated,
+                bonusPuzzlesSolved = prefsState.value.bonusPuzzlesSolved + 1
+            )
+            return updated
+        }
+
+        fun setHintBalanceForTest(balance: Int) {
+            prefsState.value = prefsState.value.copy(hintBalance = balance)
+        }
+
+        fun seedDailyForTest(dateKey: String, tubes: List<TubeModel>) {
+            dailySnapshots[dateKey] = ProgressRepository.DailyChallengeSnapshot(
+                dateKey = dateKey,
+                tier = DifficultyTier.TRICKSTER,
+                colorCount = 7,
+                theme = StudioThemeId.CLEAN_GLASS,
+                initialTubes = tubes,
+                currentTubes = tubes,
+                undoStack = emptyList(),
+                remainingUndos = MAX_UNDO_PER_STAGE,
+                extraTubeUsed = false,
+                moveCount = 0,
+                isCompleted = false,
+                bestMoves = null,
+                elapsedTimeMs = 0L
+            )
+            syncDailyEntitiesFlow()
+        }
     }
 }

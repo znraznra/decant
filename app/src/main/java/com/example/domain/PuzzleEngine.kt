@@ -414,6 +414,125 @@ object PuzzleEngine {
         val score: Int
     )
 
+    private class HintSearchNode(
+        val state: Array<IntArray>,
+        val firstFrom: Int,
+        val firstTo: Int,
+        val depth: Int,
+        val score: Int
+    )
+
+    private class MovedState(
+        val state: Array<IntArray>,
+        val fromIndex: Int,
+        val toIndex: Int
+    )
+
+    /**
+     * Generates a compact 3-color + 2-empty-tube bonus puzzle for earning hints offline.
+     */
+    fun generateMiniBonusPuzzle(puzzleIndex: Int): List<TubeModel> {
+        val safeIdx = puzzleIndex.coerceAtLeast(0)
+        for (attempt in 0 until 24) {
+            val seed = (safeIdx + 1).toLong() * 2654435761L + attempt.toLong() * 40503L + 513L
+            val candidate = buildGuaranteedReverseShuffle(
+                colorCount = 3,
+                emptyCount = 2,
+                rng = Random(seed),
+                steps = 12 + (safeIdx % 4) * 2
+            )
+            if (!isBoardTrivial(candidate) && hasAnyValidMoves(candidate) && isSolvable(candidate)) {
+                return candidate
+            }
+        }
+        return buildGuaranteedReverseShuffle(
+            colorCount = 3,
+            emptyCount = 2,
+            rng = Random(safeIdx * 7919L + 101L),
+            steps = 14
+        )
+    }
+
+    /**
+     * Solver-backed hint finder that searches from the current board state to find a
+     * winning next move (or accurately detects a DeadEnd when no solution remains).
+     */
+    fun findHintMove(tubes: List<TubeModel>, maxIterations: Int = 12000): HintSearchResult {
+        if (tubes.isEmpty() || isLevelSolved(tubes) || !hasAnyValidMoves(tubes)) {
+            return HintSearchResult.NoMovesLeft
+        }
+        val initialState = Array(tubes.size) { i -> tubes[i].segments.toIntArray() }
+        val visited = HashSet<String>(maxIterations.coerceAtMost(16384))
+        val queue = java.util.PriorityQueue<HintSearchNode>(compareByDescending { it.score })
+        val keyScratch = StringBuilder(64)
+        val tubeScratch = Array(initialState.size) { "" }
+
+        visited.add(canonicalKey(initialState, tubeScratch, keyScratch))
+
+        val initialMoves = generatePrunedMovesWithOrigin(initialState)
+        if (initialMoves.isEmpty()) {
+            return HintSearchResult.DeadEnd
+        }
+
+        for (child in initialMoves) {
+            if (isRawSolved(child.state)) {
+                return HintSearchResult.SuggestedMove(child.fromIndex, child.toIndex)
+            }
+            val key = canonicalKey(child.state, tubeScratch, keyScratch)
+            if (visited.add(key)) {
+                queue.add(
+                    HintSearchNode(
+                        state = child.state,
+                        firstFrom = child.fromIndex,
+                        firstTo = child.toIndex,
+                        depth = 1,
+                        score = scoreState(child.state) - 2
+                    )
+                )
+            }
+        }
+
+        var bestHeuristicMove: Pair<Int, Int>? = initialMoves.maxByOrNull { scoreState(it.state) }
+            ?.let { it.fromIndex to it.toIndex }
+        var iterations = 0
+        while (queue.isNotEmpty() && iterations < maxIterations) {
+            iterations++
+            val node = queue.poll() ?: break
+            val nextMoves = generatePrunedMovesWithOrigin(node.state)
+            for (child in nextMoves) {
+                if (isRawSolved(child.state)) {
+                    return HintSearchResult.SuggestedMove(node.firstFrom, node.firstTo)
+                }
+                val key = canonicalKey(child.state, tubeScratch, keyScratch)
+                if (visited.add(key)) {
+                    val nextDepth = node.depth + 1
+                    queue.add(
+                        HintSearchNode(
+                            state = child.state,
+                            firstFrom = node.firstFrom,
+                            firstTo = node.firstTo,
+                            depth = nextDepth,
+                            score = scoreState(child.state) - nextDepth * 2
+                        )
+                    )
+                }
+            }
+        }
+
+        // If the finite search space was completely exhausted without a solution, warn user cleanly
+        if (queue.isEmpty()) {
+            return HintSearchResult.DeadEnd
+        }
+
+        // On deep multi-color boards exceeding maxIterations, fall back to strongest productive move
+        val fallback = bestHeuristicMove ?: findTutorialMove(tubes, null)
+        return if (fallback != null) {
+            HintSearchResult.SuggestedMove(fallback.first, fallback.second)
+        } else {
+            HintSearchResult.DeadEnd
+        }
+    }
+
     /**
      * Fast bounded Best-First Search solver using canonical tube hashing
      * and heuristic scoring to guarantee every generated board is solvable.
@@ -503,6 +622,46 @@ object PuzzleEngine {
                 for (m in to.size until newTo.size) newTo[m] = topColor
                 next[j] = newTo
                 results.add(next)
+            }
+        }
+        return results
+    }
+
+    private fun generatePrunedMovesWithOrigin(state: Array<IntArray>): ArrayList<MovedState> {
+        val results = ArrayList<MovedState>(12)
+        var usedEmptyTarget = false
+
+        for (i in state.indices) {
+            val from = state[i]
+            if (from.isEmpty()) continue
+            val isMono = isMonoTube(from)
+            if (isMono && from.size == TUBE_CAPACITY) continue
+
+            val topColor = from[from.lastIndex]
+            var runLen = 1
+            for (k in from.lastIndex - 1 downTo 0) {
+                if (from[k] == topColor) runLen++ else break
+            }
+
+            for (j in state.indices) {
+                if (i == j) continue
+                val to = state[j]
+                if (to.size >= TUBE_CAPACITY) continue
+                if (to.isEmpty()) {
+                    if (isMono || usedEmptyTarget) continue
+                    usedEmptyTarget = true
+                } else if (to[to.lastIndex] != topColor) {
+                    continue
+                }
+
+                val moveCount = min(runLen, TUBE_CAPACITY - to.size)
+                val next = state.copyOf()
+                next[i] = from.copyOfRange(0, from.size - moveCount)
+                val newTo = IntArray(to.size + moveCount)
+                to.copyInto(newTo)
+                for (m in to.size until newTo.size) newTo[m] = topColor
+                next[j] = newTo
+                results.add(MovedState(next, i, j))
             }
         }
         return results

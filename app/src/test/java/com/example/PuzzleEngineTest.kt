@@ -4,9 +4,11 @@ import com.example.data.transfer.ProgressTransferCodec
 import com.example.domain.BackupActiveSession
 import com.example.domain.BackupDailyChallenge
 import com.example.domain.DifficultyTier
+import com.example.domain.HintSearchResult
 import com.example.domain.ProgressTransferPayload
 import com.example.domain.PuzzleEngine
 import com.example.domain.TUBE_CAPACITY
+import com.example.domain.TubeModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -121,12 +123,18 @@ class PuzzleEngineTest {
             highestUnlockedLevel = 4,
             completedLevels = mapOf(1 to 8, 2 to 14),
             completedDailyMoves = mapOf("2026-11-25" to 22),
+            hintBalance = 5,
+            lastDailyHintDate = "2026-11-25",
+            bonusPuzzlesSolved = 2,
             exportedAtMs = 1_000L
         )
         val incoming = ProgressTransferPayload(
             highestUnlockedLevel = 9,
             completedLevels = mapOf(2 to 11, 8 to 19),
             completedDailyMoves = mapOf("2026-11-25" to 18, "2026-11-26" to 24),
+            hintBalance = 7,
+            lastDailyHintDate = "2026-11-26",
+            bonusPuzzlesSolved = 4,
             activeSession = BackupActiveSession(
                 currentLevel = 9,
                 themeOrdinal = 1,
@@ -158,6 +166,9 @@ class PuzzleEngineTest {
         assertEquals(incoming.highestUnlockedLevel, decoded.highestUnlockedLevel)
         assertEquals(incoming.completedLevels, decoded.completedLevels)
         assertEquals(incoming.completedDailyMoves, decoded.completedDailyMoves)
+        assertEquals(7, decoded.hintBalance)
+        assertEquals("2026-11-26", decoded.lastDailyHintDate)
+        assertEquals(4, decoded.bonusPuzzlesSolved)
         assertEquals(9, decoded.activeSession?.currentLevel)
         assertEquals(4, decoded.activeSession?.remainingUndos)
         assertEquals(1, decoded.dailyChallenges.size)
@@ -167,6 +178,9 @@ class PuzzleEngineTest {
         assertEquals(9, merged.highestUnlockedLevel)
         assertEquals(mapOf(1 to 8, 2 to 11, 8 to 19), merged.completedLevels)
         assertEquals(mapOf("2026-11-25" to 18, "2026-11-26" to 24), merged.completedDailyMoves)
+        assertEquals(7, merged.hintBalance)
+        assertEquals("2026-11-26", merged.lastDailyHintDate)
+        assertEquals(4, merged.bonusPuzzlesSolved)
         assertEquals(2_000L, merged.exportedAtMs)
 
         val rejected = ProgressTransferCodec.decodeFromJsonString("""{"appId":"other","schemaVersion":1}""")
@@ -185,5 +199,33 @@ class PuzzleEngineTest {
         assertNotNull(targetStep)
         assertEquals(src, targetStep!!.first)
         assertTrue(PuzzleEngine.canPour(level1.tubes[targetStep.first], level1.tubes[targetStep.second]))
+    }
+
+    @Test
+    fun findHintMove_findsValidWinningMoveAcrossTiers_andDetectsDeadEnd() {
+        for (level in listOf(1, 10, 40)) {
+            val spec = PuzzleEngine.generateLevel(level)
+            val result = PuzzleEngine.findHintMove(spec.tubes)
+            assertTrue("Expected SuggestedMove on level $level, got $result", result is HintSearchResult.SuggestedMove)
+            val move = result as HintSearchResult.SuggestedMove
+            assertTrue(PuzzleEngine.canPour(spec.tubes[move.fromIndex], spec.tubes[move.toIndex]))
+        }
+
+        // Unsolvable dead-end board that still has 1 legal pour (0 -> 1) before locking up
+        val deadEndTubes = listOf(
+            TubeModel(id = 0, segments = listOf(0, 1, 0, 1)),
+            TubeModel(id = 1, segments = listOf(1, 0, 1))
+        )
+        assertTrue(PuzzleEngine.hasAnyValidMoves(deadEndTubes))
+        assertEquals(HintSearchResult.DeadEnd, PuzzleEngine.findHintMove(deadEndTubes))
+    }
+
+    @Test
+    fun generateMiniBonusPuzzle_createsSolvableThreeColorBoard() {
+        val mini = PuzzleEngine.generateMiniBonusPuzzle(puzzleIndex = 2)
+        assertEquals(5, mini.size)
+        assertFalse(PuzzleEngine.isLevelSolved(mini))
+        assertTrue(PuzzleEngine.hasAnyValidMoves(mini))
+        assertTrue(PuzzleEngine.isSolvable(mini))
     }
 }

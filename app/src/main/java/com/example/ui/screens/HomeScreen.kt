@@ -75,8 +75,10 @@ import com.example.R
 import com.example.data.prefs.UserPreferences
 import com.example.domain.DailyChallengeCardSummary
 import com.example.domain.PuzzleEngine
+import com.example.ui.components.EarnHintsDialog
 import com.example.ui.theme.StudioThemeSpec
 import com.example.ui.theme.StudioThemes
+import com.example.ui.viewmodel.EarnHintsUiState
 import com.example.ui.viewmodel.GameBoardViewModel
 import com.example.ui.viewmodel.GameUiState
 import kotlin.math.PI
@@ -95,6 +97,7 @@ fun HomeScreen(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val completedProgress by viewModel.completedProgress.collectAsStateWithLifecycle()
     val dailySummary by viewModel.dailyChallengeSummary.collectAsStateWithLifecycle()
+    val earnHintsState by viewModel.earnHintsState.collectAsStateWithLifecycle()
     val theme = StudioThemes.get(uiState.activeTheme)
 
     val standardActiveLevel = if (uiState.isDailyChallenge) {
@@ -106,6 +109,7 @@ fun HomeScreen(
     HomeScreenContent(
         uiState = uiState,
         preferences = preferences,
+        earnHintsState = earnHintsState,
         dailySummary = dailySummary,
         completedCount = completedProgress.count { it.isCompleted },
         standardActiveLevel = standardActiveLevel,
@@ -116,6 +120,11 @@ fun HomeScreen(
         onPlayDailyChallenge = onPlayDailyChallenge,
         onOpenLevels = onOpenLevels,
         onOpenSettings = onOpenSettings,
+        onOpenEarnHints = viewModel::openEarnHintsDialog,
+        onDismissEarnHints = viewModel::dismissEarnHintsDialog,
+        onClaimDailyHint = viewModel::claimDailyFreeHint,
+        onMiniTubeClick = viewModel::onMiniPuzzleTubeClick,
+        onResetMiniPuzzle = viewModel::resetMiniPuzzle,
         onShuffleThemeClick = viewModel::onShuffleThemeClick,
         onToggleSound = { viewModel.setSoundEnabled(!preferences.soundEnabled) },
         onToggleColorblind = { viewModel.setColorblindEnabled(!preferences.colorblindEnabled) }
@@ -126,6 +135,7 @@ fun HomeScreen(
 fun HomeScreenContent(
     uiState: GameUiState,
     preferences: UserPreferences,
+    earnHintsState: EarnHintsUiState = EarnHintsUiState(),
     dailySummary: DailyChallengeCardSummary,
     completedCount: Int,
     standardActiveLevel: Int,
@@ -136,6 +146,11 @@ fun HomeScreenContent(
     onPlayDailyChallenge: () -> Unit,
     onOpenLevels: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenEarnHints: () -> Unit = {},
+    onDismissEarnHints: () -> Unit = {},
+    onClaimDailyHint: () -> Unit = {},
+    onMiniTubeClick: (Int) -> Unit = {},
+    onResetMiniPuzzle: (Boolean) -> Unit = {},
     onShuffleThemeClick: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleColorblind: () -> Unit
@@ -193,6 +208,8 @@ fun HomeScreenContent(
                         currentLevel = standardActiveLevel,
                         completedCount = completedCount,
                         highestUnlockedLevel = highestUnlockedLevel,
+                        hintBalance = preferences.hintBalance,
+                        onHintsClick = onOpenEarnHints,
                         theme = theme
                     )
                 }
@@ -253,6 +270,8 @@ fun HomeScreenContent(
                         currentLevel = standardActiveLevel,
                         completedCount = completedCount,
                         highestUnlockedLevel = highestUnlockedLevel,
+                        hintBalance = preferences.hintBalance,
+                        onHintsClick = onOpenEarnHints,
                         theme = theme
                     )
 
@@ -275,6 +294,19 @@ fun HomeScreenContent(
                 }
             }
         }
+
+        EarnHintsDialog(
+            state = earnHintsState,
+            hintBalance = preferences.hintBalance,
+            dailyCheckInAvailable = preferences.lastDailyHintDate != dailySummary.dateKey,
+            completedCount = completedCount,
+            colorblindEnabled = preferences.colorblindEnabled,
+            theme = theme,
+            onClaimDailyHint = onClaimDailyHint,
+            onMiniTubeClick = onMiniTubeClick,
+            onResetMiniPuzzle = onResetMiniPuzzle,
+            onDismiss = onDismissEarnHints
+        )
     }
 }
 
@@ -502,6 +534,8 @@ private fun ProgressStatsStrip(
     currentLevel: Int,
     completedCount: Int,
     highestUnlockedLevel: Int,
+    hintBalance: Int,
+    onHintsClick: () -> Unit,
     theme: StudioThemeSpec
 ) {
     Surface(
@@ -514,7 +548,7 @@ private fun ProgressStatsStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -548,6 +582,35 @@ private fun ProgressStatsStrip(
                 theme = theme,
                 modifier = Modifier.weight(1f)
             )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(theme.cardBorder)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onHintsClick)
+                    .padding(vertical = 2.dp)
+                    .testTag("home_hints_button"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "$hintBalance (+)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = theme.accent,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Hints",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.textSecondary,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

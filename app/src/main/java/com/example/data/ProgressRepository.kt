@@ -15,6 +15,10 @@ import com.example.domain.BackupActiveSession
 import com.example.domain.BackupDailyChallenge
 import com.example.domain.DailyChallengeSpec
 import com.example.domain.DifficultyTier
+import com.example.domain.HINT_REWARD_DAILY_CHALLENGE
+import com.example.domain.HINT_REWARD_DAILY_CHECKIN
+import com.example.domain.HINT_REWARD_LEVEL_INTERVAL
+import com.example.domain.HINT_REWARD_MINI_PUZZLE
 import com.example.domain.ImportSummary
 import com.example.domain.LevelCompletionResult
 import com.example.domain.MAX_UNDO_PER_STAGE
@@ -90,6 +94,10 @@ interface GameProgressStore {
     suspend fun setRandomizeThemePerLevel(enabled: Boolean)
     suspend fun setTimerEnabled(enabled: Boolean)
     suspend fun setPinnedTheme(theme: StudioThemeId)
+
+    suspend fun consumeHint(): Boolean
+    suspend fun claimDailyFreeHint(dateKey: String, amount: Int = HINT_REWARD_DAILY_CHECKIN): Boolean
+    suspend fun rewardMiniBonusPuzzle(amount: Int = HINT_REWARD_MINI_PUZZLE): Int
 }
 
 class ProgressRepository(
@@ -177,6 +185,7 @@ class ProgressRepository(
         elapsedTimeMs: Long
     ): LevelCompletionResult {
         val existing = dao.getProgressForLevel(levelNumber)
+        val isFirstClear = existing?.isCompleted != true
         val isNewBestMoves = existing?.bestMoves == null || moves < existing.bestMoves
         val bestMoves = if (existing?.bestMoves == null) moves else minOf(existing.bestMoves, moves)
 
@@ -199,12 +208,22 @@ class ProgressRepository(
         )
         preferences.setHighestUnlockedLevel(levelNumber + 1)
 
+        var hintsEarned = 0
+        if (isFirstClear) {
+            val totalCompleted = dao.getAllProgressSnapshot().count { it.isCompleted }
+            if (totalCompleted > 0 && totalCompleted % HINT_REWARD_LEVEL_INTERVAL == 0) {
+                preferences.addHints(1)
+                hintsEarned = 1
+            }
+        }
+
         val (tier, _) = PuzzleEngine.difficultyForLevel(levelNumber)
         val tierResult = recordTierTimeIfBest(tier, validTime, levelNumber, nowMs)
         return LevelCompletionResult(
             isNewBestMoves = isNewBestMoves,
             isNewBestTime = tierResult.first,
-            bestTierTimeMs = tierResult.second
+            bestTierTimeMs = tierResult.second,
+            hintsEarned = hintsEarned
         )
     }
 
@@ -338,6 +357,7 @@ class ProgressRepository(
     ): LevelCompletionResult {
         val existing = dao.getDailyChallenge(dateKey)
             ?: return LevelCompletionResult(isNewBestMoves = false)
+        val isFirstClear = !existing.isCompleted
         val isNewBestMoves = existing.bestMoves == null || moves < existing.bestMoves
         val bestMoves = if (existing.bestMoves == null) moves else minOf(existing.bestMoves, moves)
         val nowMs = System.currentTimeMillis()
@@ -350,12 +370,18 @@ class ProgressRepository(
                 elapsedTimeMs = elapsedTimeMs.coerceAtLeast(0L)
             )
         )
+        var hintsEarned = 0
+        if (isFirstClear) {
+            preferences.addHints(HINT_REWARD_DAILY_CHALLENGE)
+            hintsEarned = HINT_REWARD_DAILY_CHALLENGE
+        }
         val tier = DifficultyTier.entries[existing.tierOrdinal.coerceIn(0, DifficultyTier.entries.lastIndex)]
         val tierResult = recordTierTimeIfBest(tier, elapsedTimeMs.takeIf { it > 0L }, 0, nowMs)
         return LevelCompletionResult(
             isNewBestMoves = isNewBestMoves,
             isNewBestTime = tierResult.first,
-            bestTierTimeMs = tierResult.second
+            bestTierTimeMs = tierResult.second,
+            hintsEarned = hintsEarned
         )
     }
 
@@ -429,6 +455,9 @@ class ProgressRepository(
             randomizeThemePerLevel = prefs.randomizeThemePerLevel,
             timerEnabled = prefs.timerEnabled,
             pinnedThemeOrdinal = prefs.pinnedTheme.ordinal,
+            hintBalance = prefs.hintBalance,
+            lastDailyHintDate = prefs.lastDailyHintDate,
+            bonusPuzzlesSolved = prefs.bonusPuzzlesSolved,
             exportedAtMs = System.currentTimeMillis()
         )
     }
@@ -509,6 +538,11 @@ class ProgressRepository(
         }
 
         preferences.setHighestUnlockedLevel(merged.highestUnlockedLevel)
+        preferences.replaceHintState(
+            hintBalance = merged.hintBalance,
+            lastDailyHintDate = merged.lastDailyHintDate,
+            bonusPuzzlesSolved = merged.bonusPuzzlesSolved
+        )
         if (importSettings) {
             applyPreferencesFromBackup(incoming)
         }
@@ -614,6 +648,11 @@ class ProgressRepository(
             sessionEntity?.currentLevel ?: 1
         )
         preferences.replaceHighestUnlockedLevel(resolvedHighest)
+        preferences.replaceHintState(
+            hintBalance = incoming.hintBalance,
+            lastDailyHintDate = incoming.lastDailyHintDate,
+            bonusPuzzlesSolved = incoming.bonusPuzzlesSolved
+        )
         applyPreferencesFromBackup(incoming)
 
         return ImportSummary(
@@ -678,6 +717,11 @@ class ProgressRepository(
     override suspend fun setRandomizeThemePerLevel(enabled: Boolean) = preferences.setRandomizeThemePerLevel(enabled)
     override suspend fun setTimerEnabled(enabled: Boolean) = preferences.setTimerEnabled(enabled)
     override suspend fun setPinnedTheme(theme: StudioThemeId) = preferences.setPinnedTheme(theme)
+    override suspend fun consumeHint(): Boolean = preferences.consumeHint()
+    override suspend fun claimDailyFreeHint(dateKey: String, amount: Int): Boolean =
+        preferences.claimDailyFreeHint(dateKey, amount)
+    override suspend fun rewardMiniBonusPuzzle(amount: Int): Int =
+        preferences.rewardMiniBonusPuzzle(amount)
 
     data class ActiveSessionSnapshot(
         val currentLevel: Int,

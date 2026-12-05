@@ -5,6 +5,11 @@ import kotlinx.serialization.Serializable
 const val TUBE_CAPACITY = 4
 const val MAX_COLOR_COUNT = 12
 const val MAX_UNDO_PER_STAGE = 5
+const val DEFAULT_HINT_BALANCE = 3
+const val HINT_REWARD_LEVEL_INTERVAL = 3
+const val HINT_REWARD_DAILY_CHALLENGE = 2
+const val HINT_REWARD_DAILY_CHECKIN = 1
+const val HINT_REWARD_MINI_PUZZLE = 1
 
 @Serializable
 data class TubeModel(
@@ -26,6 +31,17 @@ data class PourMove(
     val colorId: Int,
     val unitsMoved: Int
 )
+
+data class HintMove(
+    val fromIndex: Int,
+    val toIndex: Int
+)
+
+sealed interface HintSearchResult {
+    data class SuggestedMove(val fromIndex: Int, val toIndex: Int) : HintSearchResult
+    data object DeadEnd : HintSearchResult
+    data object NoMovesLeft : HintSearchResult
+}
 
 data class PourAnimationState(
     val fromIndex: Int,
@@ -124,7 +140,7 @@ data class BackupDailyChallenge(
 
 @Serializable
 data class ProgressTransferPayload(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val appId: String = "decant",
     val highestUnlockedLevel: Int = 1,
     val completedLevels: Map<Int, Int> = emptyMap(),
@@ -139,13 +155,17 @@ data class ProgressTransferPayload(
     val randomizeThemePerLevel: Boolean = true,
     val timerEnabled: Boolean = true,
     val pinnedThemeOrdinal: Int = 0,
+    val hintBalance: Int = DEFAULT_HINT_BALANCE,
+    val lastDailyHintDate: String = "",
+    val bonusPuzzlesSolved: Int = 0,
     val exportedAtMs: Long = 0L
 )
 
 data class LevelCompletionResult(
     val isNewBestMoves: Boolean,
     val isNewBestTime: Boolean = false,
-    val bestTierTimeMs: Long? = null
+    val bestTierTimeMs: Long? = null,
+    val hintsEarned: Int = 0
 )
 
 fun formatElapsedDuration(ms: Long): String {
