@@ -54,12 +54,30 @@ jobs:
       - name: Assemble Signed Release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release-upload-key.jks
+          CUSTOM_KEY_ALIAS: ${{ secrets.KEY_ALIAS || vars.KEY_ALIAS }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "::error::Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in repository secrets/variables."
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+            CURRENT_ALIAS="$CUSTOM_KEY_ALIAS"
+            if [ -z "$CURRENT_ALIAS" ]; then
+              CURRENT_ALIAS="$(LANG=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" | awk '/^Alias name:/{sub(/^Alias name:[[:space:]]*/, ""); a=$0} /^Entry type: PrivateKeyEntry/{print a; exit}')"
+            fi
+            if [ -z "$CURRENT_ALIAS" ]; then
+              echo "::error::No PrivateKeyEntry found in the provided keystore."
+              exit 1
+            fi
+            echo "Normalizing temporary keystore alias '$CURRENT_ALIAS' -> 'upload' for Gradle release signing."
+            keytool -changealias \
+              -alias "$CURRENT_ALIAS" \
+              -destalias "upload" \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD"
+          fi
           ./gradlew :app:assembleRelease --no-daemon
 
       - name: Stage APK for release
