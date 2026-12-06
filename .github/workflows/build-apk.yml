@@ -1,12 +1,17 @@
-name: Build Android APK
+name: Build & Release Android APK
 
 on:
   push:
+    branches:
+      - '**'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
-    name: Test & Build APK
+    name: Test, Build Signed APK & Publish Release
     runs-on: ubuntu-latest
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || vars.KEYSTORE_BASE64 }}
@@ -40,31 +45,53 @@ jobs:
           restore-keys: |
             robolectric-m2-sdk36-
 
-      - name: Prepare Gradle wrapper & debug keystore
-        run: |
-          chmod +x gradlew
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-          fi
+      - name: Prepare Gradle wrapper
+        run: chmod +x gradlew
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
-
       - name: Assemble Signed Release APK
-        if: ${{ env.KEYSTORE_BASE64 != '' && env.STORE_PASSWORD != '' && env.KEY_PASSWORD != '' }}
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release-upload-key.jks
         run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in repository secrets/variables."
+            exit 1
+          fi
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           ./gradlew :app:assembleRelease --no-daemon
 
-      - name: Upload APK artifact
+      - name: Stage APK for release
+        run: |
+          mkdir -p release-artifacts
+          APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          if [ -z "$APK_SOURCE" ]; then
+            echo "::error::Signed release APK was not found in app/build/outputs/apk/release."
+            exit 1
+          fi
+          cp "$APK_SOURCE" "release-artifacts/Decant-v1.0-build-${{ github.run_number }}.apk"
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0-build-${{ github.run_number }}"
+          TITLE="Decant! v1.0 (Build #${{ github.run_number }})"
+          APK_FILE="release-artifacts/Decant-v1.0-build-${{ github.run_number }}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --generate-notes
+          fi
+
+      - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: decant-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/**/*.apk
+          name: decant-release-apk-${{ github.run_number }}
+          path: release-artifacts/*.apk
           if-no-files-found: error
           retention-days: 30
