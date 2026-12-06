@@ -60,6 +60,18 @@ object PuzzleEngine {
         return themes[rng.nextInt(themes.size)]
     }
 
+    fun isMysteryLevel(levelNumber: Int): Boolean =
+        levelNumber > 0 && levelNumber % MYSTERY_STAGE_INTERVAL == 0
+
+    fun applyMysteryCoverage(tubes: List<TubeModel>): List<TubeModel> =
+        tubes.map { tube ->
+            if (tube.segments.size <= 1) {
+                tube.copy(hiddenCount = 0)
+            } else {
+                tube.copy(hiddenCount = tube.segments.size - 1)
+            }
+        }
+
     fun generateLevel(
         levelNumber: Int,
         overrideColorCount: Int? = null,
@@ -70,6 +82,7 @@ object PuzzleEngine {
         val tier = diffSpec.tier
         val colorCount = (overrideColorCount ?: diffSpec.colorCount).coerceIn(3, MAX_COLOR_COUNT)
         val emptyCount = (overrideEmptyCount ?: diffSpec.emptyTubeCount).coerceIn(2, 3)
+        val isMystery = isMysteryLevel(safeLevel)
 
         var attempt = 0
         while (attempt < 64) {
@@ -81,8 +94,9 @@ object PuzzleEngine {
                     levelNumber = safeLevel,
                     tier = tier,
                     colorCount = colorCount,
-                    tubes = candidate,
-                    defaultTheme = defaultThemeForLevel(safeLevel)
+                    tubes = if (isMystery) applyMysteryCoverage(candidate) else candidate,
+                    defaultTheme = defaultThemeForLevel(safeLevel),
+                    isMysteryStage = isMystery
                 )
             }
             attempt++
@@ -94,8 +108,9 @@ object PuzzleEngine {
             levelNumber = safeLevel,
             tier = tier,
             colorCount = colorCount,
-            tubes = fallbackTubes,
-            defaultTheme = defaultThemeForLevel(safeLevel)
+            tubes = if (isMystery) applyMysteryCoverage(fallbackTubes) else fallbackTubes,
+            defaultTheme = defaultThemeForLevel(safeLevel),
+            isMysteryStage = isMystery
         )
     }
 
@@ -327,11 +342,18 @@ object PuzzleEngine {
         val unitsToMove = min(contiguousCount, availableSpace)
         if (unitsToMove <= 0) return null
 
+        val newFromSegments = from.segments.dropLast(unitsToMove)
+        val oldHidden = from.effectiveHiddenCount
+        val newHidden = if (newFromSegments.size <= 1) 0 else min(oldHidden, newFromSegments.size - 1)
+        val revealedFrom = (oldHidden - newHidden).coerceAtLeast(0)
+
         val updatedFrom = from.copy(
-            segments = from.segments.dropLast(unitsToMove)
+            segments = newFromSegments,
+            hiddenCount = newHidden
         )
         val updatedTo = to.copy(
-            segments = to.segments + List(unitsToMove) { sourceColor }
+            segments = to.segments + List(unitsToMove) { sourceColor },
+            hiddenCount = to.effectiveHiddenCount
         )
 
         val updated = tubes.toMutableList().apply {
@@ -345,7 +367,8 @@ object PuzzleEngine {
                 fromIndex = fromIndex,
                 toIndex = toIndex,
                 colorId = sourceColor,
-                unitsMoved = unitsToMove
+                unitsMoved = unitsToMove,
+                revealedFromSegments = revealedFrom
             )
         )
     }
@@ -358,9 +381,26 @@ object PuzzleEngine {
         if (count <= 0) return tubes
 
         val movedBack = dest.segments.takeLast(count)
+        val restoredOriginSegments = origin.segments + movedBack
+        val maxOriginHidden = (restoredOriginSegments.size - 1).coerceAtLeast(0)
+        val restoredOriginHidden = (origin.effectiveHiddenCount + move.revealedFromSegments)
+            .coerceIn(0, maxOriginHidden)
+        val remainingDestSegments = dest.segments.dropLast(count)
+        val clampedDestHidden = if (remainingDestSegments.size <= 1) {
+            0
+        } else {
+            dest.effectiveHiddenCount.coerceIn(0, remainingDestSegments.size - 1)
+        }
+
         return tubes.toMutableList().apply {
-            this[move.toIndex] = dest.copy(segments = dest.segments.dropLast(count))
-            this[move.fromIndex] = origin.copy(segments = origin.segments + movedBack)
+            this[move.toIndex] = dest.copy(
+                segments = remainingDestSegments,
+                hiddenCount = clampedDestHidden
+            )
+            this[move.fromIndex] = origin.copy(
+                segments = restoredOriginSegments,
+                hiddenCount = restoredOriginHidden
+            )
         }
     }
 

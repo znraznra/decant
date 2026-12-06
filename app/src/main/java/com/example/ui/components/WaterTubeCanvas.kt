@@ -109,10 +109,13 @@ fun WaterTubeItem(
         }
     }
 
-    val colorNames = remember(tube.segments, theme.id) {
+    val colorNames = remember(tube.segments, tube.hiddenCount, theme.id) {
         if (tube.segments.isEmpty()) "empty"
-        else tube.segments.reversed().joinToString(", ") { colorId ->
-            theme.liquids.getOrElse(colorId) { theme.liquids.first() }.name
+        else {
+            val hidden = tube.effectiveHiddenCount
+            tube.segments.mapIndexed { idx, colorId ->
+                if (idx < hidden) "mystery" else theme.liquids.getOrElse(colorId) { theme.liquids.first() }.name
+            }.reversed().joinToString(", ")
         }
     }
     val accessibilityLabel = remember(index, tube.isCompleted, tube.isExtraTube, colorNames) {
@@ -244,28 +247,41 @@ private fun DrawScope.drawWaterTube(
 
     clipPath(interiorPath) {
         val segments = tube.segments
+        val hiddenCount = tube.effectiveHiddenCount
         val animUnits = pourAnimation?.units ?: 0
         val animProgress = pourAnimation?.progress ?: 0f
 
-        if (isPourSource && pourAnimation != null) {
+        if (isPourSource) {
             val baseCount = (segments.size - animUnits).coerceAtLeast(0)
             for (sIdx in 0 until baseCount) {
-                val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
-                drawLiquidLayer(
-                    scratchPath = scratchPath,
-                    left = bodyLeft,
-                    right = bodyRight,
-                    bottomY = liquidBottom - sIdx * segmentHeight,
-                    layerHeight = segmentHeight,
-                    spec = colorSpec,
-                    isTopLayer = false,
-                    colorblindEnabled = colorblindEnabled,
-                    wavePhase = 0f
-                )
+                val bottomY = liquidBottom - sIdx * segmentHeight
+                if (sIdx < hiddenCount) {
+                    drawMysterySegment(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        theme = theme
+                    )
+                } else {
+                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    drawLiquidLayer(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        spec = colorSpec,
+                        isTopLayer = false,
+                        colorblindEnabled = colorblindEnabled,
+                        wavePhase = 0f
+                    )
+                }
             }
             val remainingFraction = (1f - animProgress) * animUnits
             if (remainingFraction > 0.01f) {
-                val colorSpec = theme.liquids.getOrElse(pourAnimation.colorId) { theme.liquids.first() }
+                val colorSpec = theme.liquids.getOrElse(pourAnimation!!.colorId) { theme.liquids.first() }
                 drawLiquidLayer(
                     scratchPath = scratchPath,
                     left = bodyLeft,
@@ -278,24 +294,36 @@ private fun DrawScope.drawWaterTube(
                     wavePhase = animProgress * 2f * PI.toFloat()
                 )
             }
-        } else if (isPourTarget && pourAnimation != null) {
+        } else if (isPourTarget) {
             for (sIdx in segments.indices) {
-                val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
-                drawLiquidLayer(
-                    scratchPath = scratchPath,
-                    left = bodyLeft,
-                    right = bodyRight,
-                    bottomY = liquidBottom - sIdx * segmentHeight,
-                    layerHeight = segmentHeight,
-                    spec = colorSpec,
-                    isTopLayer = false,
-                    colorblindEnabled = colorblindEnabled,
-                    wavePhase = 0f
-                )
+                val bottomY = liquidBottom - sIdx * segmentHeight
+                if (sIdx < hiddenCount) {
+                    drawMysterySegment(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        theme = theme
+                    )
+                } else {
+                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    drawLiquidLayer(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        spec = colorSpec,
+                        isTopLayer = false,
+                        colorblindEnabled = colorblindEnabled,
+                        wavePhase = 0f
+                    )
+                }
             }
             val addedFraction = animProgress * animUnits
             if (addedFraction > 0.01f) {
-                val colorSpec = theme.liquids.getOrElse(pourAnimation.colorId) { theme.liquids.first() }
+                val colorSpec = theme.liquids.getOrElse(pourAnimation!!.colorId) { theme.liquids.first() }
                 drawLiquidLayer(
                     scratchPath = scratchPath,
                     left = bodyLeft,
@@ -310,18 +338,30 @@ private fun DrawScope.drawWaterTube(
             }
         } else {
             for (sIdx in segments.indices) {
-                val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
-                drawLiquidLayer(
-                    scratchPath = scratchPath,
-                    left = bodyLeft,
-                    right = bodyRight,
-                    bottomY = liquidBottom - sIdx * segmentHeight,
-                    layerHeight = segmentHeight,
-                    spec = colorSpec,
-                    isTopLayer = sIdx == segments.lastIndex,
-                    colorblindEnabled = colorblindEnabled,
-                    wavePhase = 0f
-                )
+                val bottomY = liquidBottom - sIdx * segmentHeight
+                if (sIdx < hiddenCount) {
+                    drawMysterySegment(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        theme = theme
+                    )
+                } else {
+                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    drawLiquidLayer(
+                        scratchPath = scratchPath,
+                        left = bodyLeft,
+                        right = bodyRight,
+                        bottomY = bottomY,
+                        layerHeight = segmentHeight,
+                        spec = colorSpec,
+                        isTopLayer = sIdx == segments.lastIndex,
+                        colorblindEnabled = colorblindEnabled,
+                        wavePhase = 0f
+                    )
+                }
             }
         }
     }
@@ -547,6 +587,62 @@ fun DrawScope.drawColorblindPattern(
             drawLine(color, Offset(center.x + d, center.y - r * 0.7f), Offset(center.x + d, center.y + r * 0.7f), strokeWidth = stroke.width * 0.85f)
         }
     }
+}
+
+private fun DrawScope.drawMysterySegment(
+    scratchPath: Path,
+    left: Float,
+    right: Float,
+    bottomY: Float,
+    layerHeight: Float,
+    theme: StudioThemeSpec
+) {
+    val topY = bottomY - layerHeight
+    val width = right - left
+    val bgTop = if (theme.isDark) Color(0xFF282E3B) else Color(0xFF333742)
+    val bgBottom = if (theme.isDark) Color(0xFF1A1F28) else Color(0xFF242730)
+
+    drawRect(
+        brush = Brush.verticalGradient(colors = listOf(bgTop, bgBottom), startY = topY, endY = bottomY),
+        topLeft = Offset(left, topY),
+        size = Size(width, layerHeight + 1.5f)
+    )
+    // Subtle band divider so mystery layers remain countable like the puzzle silhouette
+    drawLine(
+        color = Color.White.copy(alpha = 0.14f),
+        start = Offset(left, topY + 0.5f),
+        end = Offset(right, topY + 0.5f),
+        strokeWidth = 1.dp.toPx()
+    )
+
+    // Geometric '?' glyph centered inside covered segment
+    val cx = (left + right) * 0.5f
+    val cy = (topY + bottomY) * 0.5f
+    val r = minOf(width, layerHeight) * 0.23f
+    val qStroke = (r * 0.34f).coerceAtLeast(1.8f)
+
+    scratchPath.rewind()
+    scratchPath.moveTo(cx - r * 0.55f, cy - r * 0.35f)
+    scratchPath.cubicTo(
+        cx - r * 0.55f, cy - r * 1.15f,
+        cx + r * 0.65f, cy - r * 1.15f,
+        cx + r * 0.55f, cy - r * 0.25f
+    )
+    scratchPath.cubicTo(
+        cx + r * 0.48f, cy + r * 0.12f,
+        cx, cy + r * 0.10f,
+        cx, cy + r * 0.45f
+    )
+    drawPath(
+        path = scratchPath,
+        color = Color.White.copy(alpha = 0.88f),
+        style = Stroke(width = qStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = 0.90f),
+        radius = qStroke * 0.62f,
+        center = Offset(cx, cy + r * 0.88f)
+    )
 }
 
 private fun DrawScope.drawCheckGlyph(scratchPath: Path, center: Offset, radius: Float, color: Color) {

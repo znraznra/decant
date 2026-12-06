@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.prefs.UserPreferences
+import com.example.domain.EXTRA_TUBE_COIN_COST
 import com.example.domain.MAX_UNDO_PER_STAGE
 import com.example.domain.formatElapsedDuration
 import com.example.ui.theme.StudioThemeSpec
@@ -122,7 +123,7 @@ fun StuckBanner(
                     }
                     if (canAddTube) {
                         TextButton(onClick = onAddExtraTubeClick) {
-                            Text("+1 Tube", color = theme.accent)
+                            Text("+1 Tube ($EXTRA_TUBE_COIN_COST)", color = theme.accent)
                         }
                     }
                 }
@@ -192,7 +193,7 @@ fun PhoneBottomActionDock(
             DockActionItem(
                 painter = painterResource(R.drawable.ic_add_circle),
                 label = if (uiState.extraTubeUsed) "Used" else "+1 Tube",
-                badgeText = null,
+                badgeText = if (uiState.extraTubeUsed) null else "$EXTRA_TUBE_COIN_COST",
                 enabled = !uiState.extraTubeUsed && uiState.pourAnimation == null,
                 theme = theme,
                 testTag = "extra_tube_button",
@@ -364,7 +365,7 @@ fun TabletControlRail(
             ) {
                 Icon(painter = painterResource(R.drawable.ic_add_circle), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (uiState.extraTubeUsed) "Extra Tube Used" else "Add +1 Tube")
+                Text(if (uiState.extraTubeUsed) "Extra Tube Used" else "+1 Tube • $EXTRA_TUBE_COIN_COST Coins")
             }
 
             OutlinedButton(
@@ -721,6 +722,8 @@ fun VictoryCelebrationOverlay(
     bestTierTimeMs: Long? = null,
     tierLabel: String = "",
     hintsEarned: Int = 0,
+    coinsEarned: Int = 0,
+    puzzlePiecesEarned: Int = 0,
     isDailyChallenge: Boolean = false,
     dailyDisplayDate: String = "",
     dailyStreak: Int = 0,
@@ -827,19 +830,78 @@ fun VictoryCelebrationOverlay(
                     }
                 }
 
-                if (hintsEarned > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(theme.accentSoft)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .testTag("victory_hints_earned_badge")
+                if (hintsEarned > 0 || coinsEarned > 0 || puzzlePiecesEarned > 0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (hintsEarned == 1) "+1 Hint Earned!" else "+$hintsEarned Hints Earned!",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = theme.accent
-                        )
+                        if (coinsEarned > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFD99A1E).copy(alpha = 0.16f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("victory_coins_earned_badge")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_coin),
+                                        contentDescription = null,
+                                        tint = Color(0xFFD99A1E),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "+$coinsEarned Coins",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = theme.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                        if (puzzlePiecesEarned > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(theme.tubeCompletedGlow.copy(alpha = 0.16f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("victory_pieces_earned_badge")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_puzzle_piece),
+                                        contentDescription = null,
+                                        tint = theme.tubeCompletedGlow,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "+$puzzlePiecesEarned",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = theme.tubeCompletedGlow
+                                    )
+                                }
+                            }
+                        }
+                        if (hintsEarned > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(theme.accentSoft)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("victory_hints_earned_badge")
+                            ) {
+                                Text(
+                                    text = if (hintsEarned == 1) "+1 Hint" else "+$hintsEarned Hints",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = theme.accent
+                                )
+                            }
+                        }
                     }
                 }
 

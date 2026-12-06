@@ -10,9 +10,20 @@ import com.example.data.local.LevelProgressEntity
 import com.example.data.prefs.UserPreferences
 import com.example.data.transfer.ProgressTransferCodec
 import com.example.domain.BackupActiveSession
+import com.example.domain.COIN_REWARD_DAILY_CHALLENGE
+import com.example.domain.COIN_REWARD_DAILY_CHECKIN
+import com.example.domain.COIN_REWARD_MINI_PUZZLE
+import com.example.domain.COIN_REWARD_MYSTERY_CLEAR
+import com.example.domain.COIN_REWARD_PAINTING_COMPLETE
+import com.example.domain.COIN_REWARD_REPLAY
+import com.example.domain.COIN_REWARD_STANDARD_CLEAR
+import com.example.domain.CollectiblePaintings
 import com.example.domain.DailyChallengeSpec
+import com.example.domain.DEFAULT_COIN_BALANCE
 import com.example.domain.DEFAULT_HINT_BALANCE
+import com.example.domain.DEFAULT_PUZZLE_PIECE_BALANCE
 import com.example.domain.DifficultyTier
+import com.example.domain.EXTRA_TUBE_COIN_COST
 import com.example.domain.HINT_REWARD_DAILY_CHALLENGE
 import com.example.domain.HINT_REWARD_DAILY_CHECKIN
 import com.example.domain.HINT_REWARD_LEVEL_INTERVAL
@@ -21,10 +32,13 @@ import com.example.domain.HintSearchResult
 import com.example.domain.ImportSummary
 import com.example.domain.LevelCompletionResult
 import com.example.domain.MAX_UNDO_PER_STAGE
+import com.example.domain.PAINTING_PIECE_COUNT
+import com.example.domain.PlacePieceOutcome
 import com.example.domain.PourMove
 import com.example.domain.ProgressTransferPayload
 import com.example.domain.PuzzleEngine
 import com.example.domain.StudioThemeId
+import com.example.domain.TUBE_CAPACITY
 import com.example.domain.TubeModel
 import com.example.domain.formatElapsedDuration
 import com.example.ui.viewmodel.GameBoardViewModel
@@ -803,6 +817,180 @@ class GameBoardViewModelTest {
         assertEquals(bonusCountBefore + 1, vm.preferences.value.bonusPuzzlesSolved)
     }
 
+    @Test
+    fun mysteryStage_everyTenLevels_coversLowerSegments_uncoversOnPour_andGuaranteesPuzzleDrop() = runTest {
+        val vm = GameBoardViewModel(
+            repository = store,
+            soundEngine = soundRecorder,
+            pourAnimationDurationMs = 0L,
+            computationDispatcher = testDispatcher,
+            pieceDropRollProvider = { 0.99f } // Never drops randomly — relies on Mystery Stage guarantee
+        )
+        advanceUntilIdle()
+
+        vm.loadLevel(10)
+        advanceUntilIdle()
+
+        val initial = viewModelStateOr(vm)
+        assertTrue(initial.isMysteryStage)
+        val nonEmpty = initial.tubes.filter { !it.isEmpty }
+        assertTrue(nonEmpty.isNotEmpty())
+        assertTrue(nonEmpty.all { it.effectiveHiddenCount == TUBE_CAPACITY - 1 })
+
+        // Pick a pour that empties a tube or removes a layer cleanly
+        val srcIdx = initial.tubes.indexOfFirst { !it.isEmpty }
+        val dstIdx = initial.tubes.indexOfLast { it.isEmpty }
+        val hiddenBefore = initial.tubes[srcIdx].effectiveHiddenCount
+        vm.onTubeClick(srcIdx)
+        vm.onTubeClick(dstIdx)
+        advanceUntilIdle()
+
+        val afterPour = vm.uiState.value
+        assertTrue(afterPour.tubes[srcIdx].effectiveHiddenCount <= hiddenBefore)
+
+        // Undo restores exact hidden state
+        vm.onUndoClick()
+        advanceUntilIdle()
+        assertEquals(initial.tubes, vm.uiState.value.tubes)
+
+        // Guaranteed puzzle piece drop on Mystery Stage completion
+        val piecesBefore = vm.preferences.value.puzzlePieceBalance
+        val coinsBefore = vm.preferences.value.coinBalance
+        val mysteryBoardOneMoveFromWin = listOf(
+            TubeModel(id = 0, segments = listOf(0, 0, 0), hiddenCount = 2),
+            TubeModel(id = 1, segments = listOf(0), hiddenCount = 0),
+            TubeModel(id = 2, segments = emptyList())
+        )
+        store.saveActiveSession(
+            currentLevel = 10,
+            theme = StudioThemeId.CLEAN_GLASS,
+            tubes = mysteryBoardOneMoveFromWin,
+            undoStack = emptyList(),
+            extraTubeUsed = false,
+            moveCount = 4
+        )
+        val vm2 = GameBoardViewModel(
+            repository = store,
+            soundEngine = soundRecorder,
+            pourAnimationDurationMs = 0L,
+            computationDispatcher = testDispatcher,
+            pieceDropRollProvider = { 0.99f }
+        )
+        advanceUntilIdle()
+        vm2.onTubeClick(1)
+        vm2.onTubeClick(0)
+        advanceUntilIdle()
+
+        assertTrue(vm2.uiState.value.isLevelComplete)
+        assertEquals(1, vm2.uiState.value.puzzlePiecesEarnedInStage)
+        assertEquals(piecesBefore + 1, vm2.preferences.value.puzzlePieceBalance)
+        assertEquals(COIN_REWARD_MYSTERY_CLEAR, vm2.uiState.value.coinsEarnedOnWin)
+        assertEquals(coinsBefore + COIN_REWARD_MYSTERY_CLEAR, vm2.preferences.value.coinBalance)
+    }
+
+    @Test
+    fun tubeCompletion_puzzlePieceDrop_respectsRollAndPreventsDoubleDropOnUndo() = runTest {
+        var nextRoll = 0.12f
+        val board = listOf(
+            TubeModel(id = 0, segments = listOf(0, 0, 0)),
+            TubeModel(id = 1, segments = listOf(0)),
+            TubeModel(id = 2, segments = listOf(1, 1, 1, 1)),
+            TubeModel(id = 3, segments = listOf(2, 2)),
+            TubeModel(id = 4, segments = listOf(2, 2))
+        )
+        store.saveActiveSession(
+            currentLevel = 2,
+            theme = StudioThemeId.CLEAN_GLASS,
+            tubes = board,
+            undoStack = emptyList(),
+            extraTubeUsed = false,
+            moveCount = 0
+        )
+        val vm = GameBoardViewModel(
+            repository = store,
+            soundEngine = soundRecorder,
+            pourAnimationDurationMs = 0L,
+            computationDispatcher = testDispatcher,
+            pieceDropRollProvider = { nextRoll }
+        )
+        advanceUntilIdle()
+
+        val initialPieces = vm.preferences.value.puzzlePieceBalance
+        // Complete color 0 in tube 0 (board remains incomplete because tube 3 & 4 aren't merged yet)
+        vm.onTubeClick(1)
+        vm.onTubeClick(0)
+        advanceUntilIdle()
+
+        assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
+        assertEquals(1, vm.uiState.value.puzzlePiecesEarnedInStage)
+        assertTrue(vm.uiState.value.puzzlePieceBannerText?.contains("Puzzle Piece") == true)
+
+        // Undo and re-complete color 0 -> must NOT double-drop
+        vm.onUndoClick()
+        advanceUntilIdle()
+        vm.onTubeClick(1)
+        vm.onTubeClick(0)
+        advanceUntilIdle()
+        assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
+
+        // High roll (>= 0.30f) does not drop when completing color 2
+        nextRoll = 0.85f
+        vm.onTubeClick(4)
+        vm.onTubeClick(3)
+        advanceUntilIdle()
+        assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
+    }
+
+    @Test
+    fun extraTube_spendsCoins_andBlocksWhenInsufficientCoins() = runTest {
+        advanceUntilIdle()
+        viewModel.loadLevel(3)
+        advanceUntilIdle()
+
+        assertEquals(DEFAULT_COIN_BALANCE, viewModel.preferences.value.coinBalance)
+        viewModel.onAddExtraTubeClick()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.extraTubeUsed)
+        assertEquals(DEFAULT_COIN_BALANCE - EXTRA_TUBE_COIN_COST, viewModel.preferences.value.coinBalance)
+
+        // Drain coins below EXTRA_TUBE_COIN_COST on next stage -> blocked cleanly
+        store.setCoinBalanceForTest(25)
+        viewModel.loadLevel(4)
+        advanceUntilIdle()
+        val tubesBefore = viewModel.uiState.value.tubes.size
+
+        viewModel.onAddExtraTubeClick()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.extraTubeUsed)
+        assertEquals(tubesBefore, viewModel.uiState.value.tubes.size)
+        assertTrue(viewModel.uiState.value.hintFeedback?.contains("Need $EXTRA_TUBE_COIN_COST coins") == true)
+    }
+
+    @Test
+    fun collectibles_placingAllPiecesCompletesPainting_unlocksNext_andRewardsCoins() = runTest {
+        advanceUntilIdle()
+        store.setPuzzlePieceBalanceForTest(PAINTING_PIECE_COUNT)
+        val coinsBefore = viewModel.preferences.value.coinBalance
+
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("mona_lisa", viewModel.preferences.value.paintingPlacedPieces))
+        assertFalse(CollectiblePaintings.isPaintingUnlocked("pearl_earring", viewModel.preferences.value.paintingPlacedPieces))
+
+        repeat(PAINTING_PIECE_COUNT) { idx ->
+            viewModel.onPlacePaintingPiece("mona_lisa", idx)
+            advanceUntilIdle()
+        }
+
+        val prefs = viewModel.preferences.value
+        assertEquals(0, prefs.puzzlePieceBalance)
+        assertTrue(CollectiblePaintings.isPaintingCompleted(CollectiblePaintings.findById("mona_lisa")!!, prefs.paintingPlacedPieces))
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("pearl_earring", prefs.paintingPlacedPieces))
+        assertEquals(coinsBefore + COIN_REWARD_PAINTING_COMPLETE, prefs.coinBalance)
+        assertTrue(viewModel.collectiblesFeedback.value?.contains("restored") == true)
+    }
+
+    private fun viewModelStateOr(vm: GameBoardViewModel) = vm.uiState.value
+
     private class RecordingSoundFeedback : SoundFeedback {
         val selectCalls = mutableListOf<Pair<Boolean, Boolean>>()
         val pourCalls = mutableListOf<Triple<Float, Boolean, Boolean>>()
@@ -911,6 +1099,12 @@ class GameBoardViewModelTest {
                     hintsEarned = 1
                 }
             }
+            val coinsEarned = when {
+                isFirstClear && PuzzleEngine.isMysteryLevel(levelNumber) -> COIN_REWARD_MYSTERY_CLEAR
+                isFirstClear -> COIN_REWARD_STANDARD_CLEAR
+                else -> COIN_REWARD_REPLAY
+            }
+            prefsState.value = prefsState.value.copy(coinBalance = prefsState.value.coinBalance + coinsEarned)
 
             val (tier, _) = PuzzleEngine.difficultyForLevel(levelNumber)
             val tierResult = recordTierBest(tier, validTime, levelNumber)
@@ -918,7 +1112,8 @@ class GameBoardViewModelTest {
                 isNewBestMoves = isNewBestMoves,
                 isNewBestTime = tierResult.first,
                 bestTierTimeMs = tierResult.second,
-                hintsEarned = hintsEarned
+                hintsEarned = hintsEarned,
+                coinsEarned = coinsEarned
             )
         }
 
@@ -1008,13 +1203,18 @@ class GameBoardViewModelTest {
                 )
                 hintsEarned = HINT_REWARD_DAILY_CHALLENGE
             }
+            val coinsEarned = if (isFirstClear) COIN_REWARD_DAILY_CHALLENGE else COIN_REWARD_REPLAY
+            prefsState.value = prefsState.value.copy(
+                coinBalance = prefsState.value.coinBalance + coinsEarned
+            )
             syncDailyEntitiesFlow()
             val tierResult = recordTierBest(existing.tier, elapsedTimeMs.takeIf { it > 0L }, 0)
             return LevelCompletionResult(
                 isNewBestMoves = isNewBest,
                 isNewBestTime = tierResult.first,
                 bestTierTimeMs = tierResult.second,
-                hintsEarned = hintsEarned
+                hintsEarned = hintsEarned,
+                coinsEarned = coinsEarned
             )
         }
 
@@ -1059,6 +1259,12 @@ class GameBoardViewModelTest {
                 randomizeThemePerLevel = prefs.randomizeThemePerLevel,
                 timerEnabled = prefs.timerEnabled,
                 pinnedThemeOrdinal = prefs.pinnedTheme.ordinal,
+                hintBalance = prefs.hintBalance,
+                lastDailyHintDate = prefs.lastDailyHintDate,
+                bonusPuzzlesSolved = prefs.bonusPuzzlesSolved,
+                coinBalance = prefs.coinBalance,
+                puzzlePieceBalance = prefs.puzzlePieceBalance,
+                paintingPlacedPieces = prefs.paintingPlacedPieces,
                 exportedAtMs = 1_000L
             )
         }
@@ -1098,7 +1304,12 @@ class GameBoardViewModelTest {
                 }
             }
             syncDailyEntitiesFlow()
-            prefsState.value = prefsState.value.copy(highestUnlockedLevel = merged.highestUnlockedLevel)
+            prefsState.value = prefsState.value.copy(
+                highestUnlockedLevel = merged.highestUnlockedLevel,
+                coinBalance = merged.coinBalance,
+                puzzlePieceBalance = merged.puzzlePieceBalance,
+                paintingPlacedPieces = merged.paintingPlacedPieces
+            )
             return ImportSummary(newLevels, newDaily, merged.highestUnlockedLevel)
         }
 
@@ -1155,7 +1366,10 @@ class GameBoardViewModelTest {
             }
             prefsState.value = prefsState.value.copy(
                 highestUnlockedLevel = incoming.highestUnlockedLevel,
-                timerEnabled = incoming.timerEnabled
+                timerEnabled = incoming.timerEnabled,
+                coinBalance = incoming.coinBalance,
+                puzzlePieceBalance = incoming.puzzlePieceBalance,
+                paintingPlacedPieces = incoming.paintingPlacedPieces
             )
             return ImportSummary(
                 newLevelsAdded = incoming.completedLevels.size,
@@ -1183,6 +1397,7 @@ class GameBoardViewModelTest {
             if (prefsState.value.lastDailyHintDate == dateKey) return false
             prefsState.value = prefsState.value.copy(
                 hintBalance = prefsState.value.hintBalance + amount,
+                coinBalance = prefsState.value.coinBalance + COIN_REWARD_DAILY_CHECKIN,
                 lastDailyHintDate = dateKey
             )
             return true
@@ -1192,13 +1407,69 @@ class GameBoardViewModelTest {
             val updated = prefsState.value.hintBalance + amount
             prefsState.value = prefsState.value.copy(
                 hintBalance = updated,
+                coinBalance = prefsState.value.coinBalance + COIN_REWARD_MINI_PUZZLE,
                 bonusPuzzlesSolved = prefsState.value.bonusPuzzlesSolved + 1
             )
             return updated
         }
 
+        override suspend fun spendCoins(amount: Int): Boolean {
+            if (amount <= 0) return true
+            val curr = prefsState.value.coinBalance
+            if (curr < amount) return false
+            prefsState.value = prefsState.value.copy(coinBalance = curr - amount)
+            return true
+        }
+
+        override suspend fun addCoins(amount: Int) {
+            if (amount <= 0) return
+            prefsState.value = prefsState.value.copy(coinBalance = prefsState.value.coinBalance + amount)
+        }
+
+        override suspend fun addPuzzlePieces(amount: Int) {
+            if (amount <= 0) return
+            prefsState.value = prefsState.value.copy(
+                puzzlePieceBalance = prefsState.value.puzzlePieceBalance + amount
+            )
+        }
+
+        override suspend fun placePaintingPiece(paintingId: String, pieceIndex: Int): PlacePieceOutcome {
+            val spec = CollectiblePaintings.findById(paintingId) ?: return PlacePieceOutcome(false)
+            val curr = prefsState.value
+            if (!CollectiblePaintings.isPaintingUnlocked(paintingId, curr.paintingPlacedPieces)) {
+                return PlacePieceOutcome(false)
+            }
+            if (curr.puzzlePieceBalance <= 0 || pieceIndex !in 0 until spec.pieceCount) {
+                return PlacePieceOutcome(false)
+            }
+            val currentList = curr.paintingPlacedPieces[paintingId].orEmpty()
+            if (pieceIndex in currentList) return PlacePieceOutcome(false)
+            val wasDone = currentList.distinct().size >= spec.pieceCount
+            val updatedList = (currentList + pieceIndex).distinct().sorted()
+            val nowDone = !wasDone && updatedList.size >= spec.pieceCount
+            val coinsRewarded = if (nowDone) COIN_REWARD_PAINTING_COMPLETE else 0
+            prefsState.value = curr.copy(
+                puzzlePieceBalance = curr.puzzlePieceBalance - 1,
+                coinBalance = curr.coinBalance + coinsRewarded,
+                paintingPlacedPieces = curr.paintingPlacedPieces + (paintingId to updatedList)
+            )
+            return PlacePieceOutcome(
+                placed = true,
+                completedPainting = nowDone,
+                coinsRewarded = coinsRewarded
+            )
+        }
+
         fun setHintBalanceForTest(balance: Int) {
             prefsState.value = prefsState.value.copy(hintBalance = balance)
+        }
+
+        fun setCoinBalanceForTest(balance: Int) {
+            prefsState.value = prefsState.value.copy(coinBalance = balance)
+        }
+
+        fun setPuzzlePieceBalanceForTest(balance: Int) {
+            prefsState.value = prefsState.value.copy(puzzlePieceBalance = balance)
         }
 
         fun seedDailyForTest(dateKey: String, tubes: List<TubeModel>) {

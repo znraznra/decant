@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 
 object ProgressTransferCodec {
 
-    const val CURRENT_SCHEMA_VERSION = 3
+    const val CURRENT_SCHEMA_VERSION = 4
     const val APP_ID = "decant"
     const val MAX_BACKUP_BYTES = 1024 * 1024
 
@@ -79,6 +79,15 @@ object ProgressTransferCodec {
                     elapsedTimeMs = session.elapsedTimeMs.coerceAtLeast(0L)
                 )
             }
+        val cleanPaintings = buildMap {
+            for ((paintingId, pieces) in decoded.paintingPlacedPieces) {
+                val spec = com.example.domain.CollectiblePaintings.findById(paintingId) ?: continue
+                val cleanIndices = pieces.filter { it in 0 until spec.pieceCount }.distinct().sorted()
+                if (cleanIndices.isNotEmpty()) {
+                    put(paintingId, cleanIndices)
+                }
+            }
+        }
 
         val maxCompleted = cleanLevels.keys.maxOrNull() ?: 0
         decoded.copy(
@@ -97,7 +106,10 @@ object ProgressTransferCodec {
             dailyChallenges = cleanDailyRows,
             pinnedThemeOrdinal = decoded.pinnedThemeOrdinal.coerceIn(0, StudioThemeId.entries.lastIndex),
             hintBalance = decoded.hintBalance.coerceAtLeast(0),
-            bonusPuzzlesSolved = decoded.bonusPuzzlesSolved.coerceAtLeast(0)
+            bonusPuzzlesSolved = decoded.bonusPuzzlesSolved.coerceAtLeast(0),
+            coinBalance = decoded.coinBalance.coerceAtLeast(0),
+            puzzlePieceBalance = decoded.puzzlePieceBalance.coerceAtLeast(0),
+            paintingPlacedPieces = cleanPaintings
         )
     }
 
@@ -135,6 +147,14 @@ object ProgressTransferCodec {
 
         val mergedLevelTimes = mergeMinTimes(local.bestLevelTimes, incoming.bestLevelTimes)
         val mergedTierTimes = mergeMinTimes(local.bestTierTimes, incoming.bestTierTimes)
+        val mergedPaintings = buildMap {
+            val allKeys = local.paintingPlacedPieces.keys + incoming.paintingPlacedPieces.keys
+            for (key in allKeys) {
+                val combined = (local.paintingPlacedPieces[key].orEmpty() +
+                    incoming.paintingPlacedPieces[key].orEmpty()).distinct().sorted()
+                if (combined.isNotEmpty()) put(key, combined)
+            }
+        }
 
         val highestLevel = maxOf(
             local.highestUnlockedLevel,
@@ -162,6 +182,9 @@ object ProgressTransferCodec {
             hintBalance = maxOf(local.hintBalance, incoming.hintBalance),
             lastDailyHintDate = maxOf(local.lastDailyHintDate, incoming.lastDailyHintDate),
             bonusPuzzlesSolved = maxOf(local.bonusPuzzlesSolved, incoming.bonusPuzzlesSolved),
+            coinBalance = maxOf(local.coinBalance, incoming.coinBalance),
+            puzzlePieceBalance = maxOf(local.puzzlePieceBalance, incoming.puzzlePieceBalance),
+            paintingPlacedPieces = mergedPaintings,
             exportedAtMs = maxOf(local.exportedAtMs, incoming.exportedAtMs)
         )
     }

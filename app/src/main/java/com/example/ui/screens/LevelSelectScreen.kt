@@ -282,16 +282,27 @@ private fun LevelGridCard(
             textAlign = TextAlign.Center
         )
 
+        val isMystery = PuzzleEngine.isMysteryLevel(level)
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (isCurrent) theme.onAccent.copy(alpha = 0.16f) else theme.accentSoft.copy(alpha = 0.7f))
+                .background(
+                    when {
+                        isCurrent -> theme.onAccent.copy(alpha = 0.16f)
+                        isMystery -> androidx.compose.ui.graphics.Color(0xFF3A3F54)
+                        else -> theme.accentSoft.copy(alpha = 0.7f)
+                    }
+                )
                 .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Text(
-                text = tierLabel,
+                text = if (isMystery) "? Mystery" else tierLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isCurrent) theme.onAccent else theme.textSecondary
+                color = when {
+                    isCurrent -> theme.onAccent
+                    isMystery -> androidx.compose.ui.graphics.Color(0xFFF6D365)
+                    else -> theme.textSecondary
+                }
             )
         }
     }

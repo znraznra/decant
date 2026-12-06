@@ -3,8 +3,10 @@ package com.example
 import com.example.data.transfer.ProgressTransferCodec
 import com.example.domain.BackupActiveSession
 import com.example.domain.BackupDailyChallenge
+import com.example.domain.CollectiblePaintings
 import com.example.domain.DifficultyTier
 import com.example.domain.HintSearchResult
+import com.example.domain.PAINTING_PIECE_COUNT
 import com.example.domain.ProgressTransferPayload
 import com.example.domain.PuzzleEngine
 import com.example.domain.TUBE_CAPACITY
@@ -227,5 +229,76 @@ class PuzzleEngineTest {
         assertFalse(PuzzleEngine.isLevelSolved(mini))
         assertTrue(PuzzleEngine.hasAnyValidMoves(mini))
         assertTrue(PuzzleEngine.isSolvable(mini))
+    }
+
+    @Test
+    fun mysteryLevel_everyTenthLevel_setsHiddenCountAndReversesOnUndo() {
+        assertFalse(PuzzleEngine.isMysteryLevel(9))
+        assertTrue(PuzzleEngine.isMysteryLevel(10))
+        assertTrue(PuzzleEngine.isMysteryLevel(20))
+
+        val spec10 = PuzzleEngine.generateLevel(10)
+        assertTrue(spec10.isMysteryStage)
+        assertTrue(spec10.tubes.filter { !it.isEmpty }.all { it.effectiveHiddenCount == TUBE_CAPACITY - 1 })
+        assertTrue(spec10.tubes.filter { it.isEmpty }.all { it.hiddenCount == 0 })
+
+        // Verify pouring uncovers hidden segments cleanly and undo restores them
+        val src = spec10.tubes.indexOfFirst { !it.isEmpty }
+        val dst = spec10.tubes.indexOfLast { it.isEmpty }
+        val outcome = PuzzleEngine.computePour(spec10.tubes, src, dst)
+        assertNotNull(outcome)
+        assertTrue(outcome!!.updatedTubes[src].effectiveHiddenCount < spec10.tubes[src].effectiveHiddenCount)
+
+        val restored = PuzzleEngine.applyReverseMove(outcome.updatedTubes, outcome.move)
+        assertEquals(spec10.tubes, restored)
+    }
+
+    @Test
+    fun collectiblePaintings_unlockSequenceAndCompletionWorkCorrectly() {
+        assertEquals(12, CollectiblePaintings.allPaintings.size)
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("mona_lisa", emptyMap()))
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("water_lilies", emptyMap()))
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("great_wave", emptyMap()))
+        assertFalse(CollectiblePaintings.isPaintingUnlocked("pearl_earring", emptyMap()))
+
+        val completedMona = mapOf("mona_lisa" to (0 until PAINTING_PIECE_COUNT).toList())
+        assertTrue(
+            CollectiblePaintings.isPaintingCompleted(
+                CollectiblePaintings.findById("mona_lisa")!!,
+                completedMona
+            )
+        )
+        assertTrue(CollectiblePaintings.isPaintingUnlocked("pearl_earring", completedMona))
+        assertEquals(1, CollectiblePaintings.completedPaintingCount(completedMona))
+    }
+
+    @Test
+    fun progressTransferCodec_v4_roundTripsAndMergesCoinsAndPaintings() {
+        val local = ProgressTransferPayload(
+            highestUnlockedLevel = 4,
+            coinBalance = 120,
+            puzzlePieceBalance = 3,
+            paintingPlacedPieces = mapOf("mona_lisa" to listOf(0, 1, 2)),
+            exportedAtMs = 1_000L
+        )
+        val incoming = ProgressTransferPayload(
+            highestUnlockedLevel = 10,
+            coinBalance = 240,
+            puzzlePieceBalance = 5,
+            paintingPlacedPieces = mapOf("mona_lisa" to listOf(2, 3, 4), "great_wave" to listOf(0)),
+            exportedAtMs = 2_000L
+        )
+
+        val encoded = ProgressTransferCodec.encodeToJsonString(incoming)
+        val decoded = ProgressTransferCodec.decodeFromJsonString(encoded).getOrThrow()
+        assertEquals(240, decoded.coinBalance)
+        assertEquals(5, decoded.puzzlePieceBalance)
+        assertEquals(listOf(2, 3, 4), decoded.paintingPlacedPieces["mona_lisa"])
+
+        val merged = ProgressTransferCodec.mergePayloads(local, decoded)
+        assertEquals(240, merged.coinBalance)
+        assertEquals(5, merged.puzzlePieceBalance)
+        assertEquals(listOf(0, 1, 2, 3, 4), merged.paintingPlacedPieces["mona_lisa"])
+        assertEquals(listOf(0), merged.paintingPlacedPieces["great_wave"])
     }
 }

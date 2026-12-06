@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.ui.screens.CollectiblesScreen
 import com.example.ui.screens.GameBoardScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LevelSelectScreen
@@ -32,6 +33,9 @@ object LevelsRoute
 
 @Serializable
 object SettingsRoute
+
+@Serializable
+object CollectiblesRoute
 
 class MainActivity : ComponentActivity() {
 
@@ -59,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val discoveredPeers by viewModel.discoveredPeers.collectAsStateWithLifecycle()
             val fileBackupFeedback by viewModel.fileBackupFeedback.collectAsStateWithLifecycle()
             val pendingBackupPreview by viewModel.pendingBackupPreview.collectAsStateWithLifecycle()
+            val collectiblesFeedback by viewModel.collectiblesFeedback.collectAsStateWithLifecycle()
 
             val activeThemeSpec = StudioThemes.get(uiState.activeTheme)
 
@@ -86,6 +91,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenSettings = {
                                 navController.navigate(SettingsRoute) { launchSingleTop = true }
+                            },
+                            onOpenCollectibles = {
+                                navController.navigate(CollectiblesRoute) { launchSingleTop = true }
                             }
                         )
                     }
@@ -102,6 +110,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenSettings = {
                                 navController.navigate(SettingsRoute) { launchSingleTop = true }
+                            },
+                            onOpenCollectibles = {
+                                navController.navigate(CollectiblesRoute) { launchSingleTop = true }
                             }
                         )
                     }
@@ -158,6 +169,22 @@ class MainActivity : ComponentActivity() {
                             onBack = {
                                 viewModel.stopPeerTransfer()
                                 viewModel.clearFileBackupFeedback()
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+
+                    composable<CollectiblesRoute> {
+                        CollectiblesScreen(
+                            theme = activeThemeSpec,
+                            preferences = preferences,
+                            feedbackMessage = collectiblesFeedback,
+                            widthSizeClass = windowSizeClass.widthSizeClass,
+                            onPlacePiece = viewModel::onPlacePaintingPiece,
+                            onAutoPlaceNextPiece = viewModel::onAutoPlaceNextPiece,
+                            onDismissFeedback = viewModel::clearCollectiblesFeedback,
+                            onBack = {
+                                viewModel.clearCollectiblesFeedback()
                                 navController.popBackStack()
                             }
                         )

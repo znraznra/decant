@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.COIN_REWARD_DAILY_CHECKIN
+import com.example.domain.COIN_REWARD_MINI_PUZZLE
 import com.example.domain.HINT_REWARD_DAILY_CHALLENGE
 import com.example.domain.HINT_REWARD_DAILY_CHECKIN
 import com.example.domain.HINT_REWARD_LEVEL_INTERVAL
@@ -340,7 +342,7 @@ fun EarnHintsDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Daily Free Flask (+$HINT_REWARD_DAILY_CHECKIN)",
+                                text = "Daily Free Flask (+$HINT_REWARD_DAILY_CHECKIN Hint, +$COIN_REWARD_DAILY_CHECKIN Coins)",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = theme.textPrimary
                             )
@@ -389,12 +391,12 @@ fun EarnHintsDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Potion Spark (+$HINT_REWARD_MINI_PUZZLE Hint)",
+                                    text = "Potion Spark (+$HINT_REWARD_MINI_PUZZLE Hint, +$COIN_REWARD_MINI_PUZZLE Coins)",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = theme.textPrimary
                                 )
                                 Text(
-                                    text = "Sort these 3 flasks to earn a hint right away",
+                                    text = "Sort these 3 flasks to earn a hint and coins right away",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = theme.textSecondary
                                 )

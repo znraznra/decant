@@ -12,9 +12,11 @@ import com.example.data.local.DailyChallengeEntity
 import com.example.data.local.LevelProgressEntity
 import com.example.data.prefs.UserPreferences
 import com.example.data.transfer.PeerTransferEngine
+import com.example.domain.CollectiblePaintings
 import com.example.domain.DailyChallengeCardSummary
 import com.example.domain.DifficultyTier
 import com.example.domain.DiscoveredPeer
+import com.example.domain.EXTRA_TUBE_COIN_COST
 import com.example.domain.HINT_REWARD_DAILY_CHECKIN
 import com.example.domain.HINT_REWARD_MINI_PUZZLE
 import com.example.domain.HintMove
@@ -23,6 +25,7 @@ import com.example.domain.ImportSummary
 import com.example.domain.LevelDifficultySpec
 import com.example.domain.LevelSpec
 import com.example.domain.MAX_UNDO_PER_STAGE
+import com.example.domain.PUZZLE_PIECE_DROP_CHANCE
 import com.example.domain.PourAnimationState
 import com.example.domain.PourMove
 import com.example.domain.ProgressTransferPayload
@@ -32,6 +35,7 @@ import com.example.domain.TUBE_CAPACITY
 import com.example.domain.TransferTransport
 import com.example.domain.TransferUiState
 import com.example.domain.TubeModel
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +57,7 @@ data class GameUiState(
     val levelNumber: Int = 1,
     val tier: DifficultyTier = DifficultyTier.WARMUP,
     val colorCount: Int = 3,
+    val isMysteryStage: Boolean = false,
     val activeTheme: StudioThemeId = StudioThemeId.CLEAN_GLASS,
     val tubes: List<TubeModel> = emptyList(),
     val undoStack: List<PourMove> = emptyList(),
@@ -76,7 +81,10 @@ data class GameUiState(
     val activeHint: HintMove? = null,
     val isComputingHint: Boolean = false,
     val hintFeedback: String? = null,
-    val hintsEarnedOnWin: Int = 0
+    val hintsEarnedOnWin: Int = 0,
+    val coinsEarnedOnWin: Int = 0,
+    val puzzlePieceBannerText: String? = null,
+    val puzzlePiecesEarnedInStage: Int = 0
 ) {
     val totalTubeCount: Int get() = tubes.size
     val canUndo: Boolean get() = undoStack.isNotEmpty() && remainingUndos > 0
@@ -99,7 +107,8 @@ class GameBoardViewModel(
     private val pourAnimationDurationMs: Long = 260L,
     private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val dateProvider: () -> String = { PuzzleEngine.currentLocalDateKey() },
-    private val clockMsProvider: () -> Long = { System.currentTimeMillis() }
+    private val clockMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val pieceDropRollProvider: () -> Float = { Random.nextFloat() }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GameUiState())
@@ -160,11 +169,16 @@ class GameBoardViewModel(
     private val _earnHintsState = MutableStateFlow(EarnHintsUiState())
     val earnHintsState: StateFlow<EarnHintsUiState> = _earnHintsState.asStateFlow()
 
+    private val _collectiblesFeedback = MutableStateFlow<String?>(null)
+    val collectiblesFeedback: StateFlow<String?> = _collectiblesFeedback.asStateFlow()
+
     private var hasInitialized = false
     private var initialLevelNumber: Int = 0
     private var initialLevelTubes: List<TubeModel> = emptyList()
     private var initialDailyDateKey: String? = null
     private var initialDailyTubes: List<TubeModel> = emptyList()
+    private val checkedDropColorsInStage = mutableSetOf<Int>()
+    private var mysteryDropGrantedInStage = false
 
     private var timerJob: Job? = null
     private var isBoardForegrounded: Boolean = false
@@ -243,11 +257,14 @@ class GameBoardViewModel(
             }
             val solved = PuzzleEngine.isLevelSolved(savedSession.tubes)
             val bestTierTime = lookupBestTierTime(tier)
+            val isMystery = PuzzleEngine.isMysteryLevel(savedSession.currentLevel)
+            resetStageDropTracking(savedSession.tubes)
             _uiState.value = GameUiState(
                 isLoading = false,
                 levelNumber = savedSession.currentLevel,
                 tier = tier,
                 colorCount = colorCount,
+                isMysteryStage = isMystery,
                 activeTheme = theme,
                 tubes = savedSession.tubes,
                 undoStack = savedSession.undoStack,
@@ -265,6 +282,16 @@ class GameBoardViewModel(
             syncTimerLoop()
         } else {
             loadLevelInternal(prefs.highestUnlockedLevel.coerceAtLeast(1), prefs)
+        }
+    }
+
+    private fun resetStageDropTracking(tubes: List<TubeModel>) {
+        checkedDropColorsInStage.clear()
+        mysteryDropGrantedInStage = false
+        tubes.forEach { tube ->
+            if (tube.isCompleted) {
+                tube.topColor?.let { checkedDropColorsInStage.add(it) }
+            }
         }
     }
 
@@ -347,11 +374,13 @@ class GameBoardViewModel(
             val theme = if (prefs.randomizeThemePerLevel) snapshot.theme else prefs.pinnedTheme
             val boardSolved = PuzzleEngine.isLevelSolved(snapshot.currentTubes)
             val bestTierTime = lookupBestTierTime(snapshot.tier)
+            resetStageDropTracking(snapshot.currentTubes)
             _uiState.value = GameUiState(
                 isLoading = false,
                 levelNumber = 0,
                 tier = snapshot.tier,
                 colorCount = snapshot.colorCount,
+                isMysteryStage = false,
                 activeTheme = theme,
                 tubes = snapshot.currentTubes,
                 undoStack = snapshot.undoStack,
@@ -387,6 +416,7 @@ class GameBoardViewModel(
         val spec = generateSolvableLevel(levelNumber)
         initialLevelNumber = spec.levelNumber
         initialLevelTubes = spec.tubes
+        resetStageDropTracking(spec.tubes)
         val theme = if (prefs.randomizeThemePerLevel) spec.defaultTheme else prefs.pinnedTheme
         val bestTierTime = lookupBestTierTime(spec.tier)
         _uiState.value = GameUiState(
@@ -394,6 +424,7 @@ class GameBoardViewModel(
             levelNumber = spec.levelNumber,
             tier = spec.tier,
             colorCount = spec.colorCount,
+            isMysteryStage = spec.isMysteryStage,
             activeTheme = theme,
             tubes = spec.tubes,
             undoStack = emptyList(),
@@ -738,6 +769,9 @@ class GameBoardViewModel(
             soundEngine.playPour(fillRatio, prefs.soundEnabled, prefs.hapticsEnabled)
         }
 
+        val previousTubes = _uiState.value.tubes
+        val currentSnapshot = _uiState.value
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -780,10 +814,40 @@ class GameBoardViewModel(
             val solved = PuzzleEngine.isLevelSolved(targetTubes)
             val movesLeft = solved || PuzzleEngine.hasAnyValidMoves(targetTubes)
 
+            var droppedPieces = 0
+            if (!isReverse) {
+                for (idx in targetTubes.indices) {
+                    val wasDone = previousTubes.getOrNull(idx)?.isCompleted == true
+                    val nowDone = targetTubes[idx].isCompleted
+                    if (!wasDone && nowDone) {
+                        val completedColor = targetTubes[idx].topColor ?: continue
+                        if (completedColor !in checkedDropColorsInStage) {
+                            checkedDropColorsInStage.add(completedColor)
+                            val earned = if (currentSnapshot.isMysteryStage && !mysteryDropGrantedInStage) {
+                                mysteryDropGrantedInStage = true
+                                true
+                            } else {
+                                pieceDropRollProvider() < PUZZLE_PIECE_DROP_CHANCE
+                            }
+                            if (earned) {
+                                droppedPieces++
+                            }
+                        }
+                    }
+                }
+                if (solved && currentSnapshot.isMysteryStage && !mysteryDropGrantedInStage) {
+                    mysteryDropGrantedInStage = true
+                    droppedPieces++
+                }
+                if (droppedPieces > 0) {
+                    repository.addPuzzlePieces(droppedPieces)
+                }
+            }
+
             var isNewBestMoves = false
             var isNewBestTime = false
             var hintsEarned = 0
-            val currentSnapshot = _uiState.value
+            var coinsEarned = 0
             var updatedBestTierTime = currentSnapshot.bestTierTimeMs
             if (solved) {
                 timerJob?.cancel()
@@ -809,7 +873,14 @@ class GameBoardViewModel(
                     isNewBestTime = result.isNewBestTime
                     updatedBestTierTime = result.bestTierTimeMs ?: updatedBestTierTime
                     hintsEarned = result.hintsEarned
+                    coinsEarned = result.coinsEarned
                 }
+            }
+
+            val dropMessage = when {
+                droppedPieces == 1 -> "Puzzle Piece found! (+1 Jigsaw Piece)"
+                droppedPieces > 1 -> "Puzzle Pieces found! (+$droppedPieces Jigsaw Pieces)"
+                else -> currentSnapshot.puzzlePieceBannerText
             }
 
             _uiState.update {
@@ -824,6 +895,9 @@ class GameBoardViewModel(
                     isNewBestTime = isNewBestTime,
                     bestTierTimeMs = updatedBestTierTime,
                     hintsEarnedOnWin = hintsEarned,
+                    coinsEarnedOnWin = coinsEarned,
+                    puzzlePieceBannerText = dropMessage,
+                    puzzlePiecesEarnedInStage = it.puzzlePiecesEarnedInStage + droppedPieces,
                     hasValidMovesLeft = movesLeft
                 )
             }
@@ -884,6 +958,7 @@ class GameBoardViewModel(
     }
 
     private fun applyInitialReset(resetTubes: List<TubeModel>) {
+        resetStageDropTracking(resetTubes)
         _uiState.update {
             it.copy(
                 tubes = resetTubes,
@@ -902,15 +977,31 @@ class GameBoardViewModel(
                 isComputingHint = false,
                 hintFeedback = null,
                 hintsEarnedOnWin = 0,
+                coinsEarnedOnWin = 0,
+                puzzlePieceBannerText = null,
+                puzzlePiecesEarnedInStage = 0,
                 hasValidMovesLeft = PuzzleEngine.hasAnyValidMoves(resetTubes)
             )
         }
+    }
+
+    fun dismissPuzzlePieceBanner() {
+        _uiState.update { it.copy(puzzlePieceBannerText = null) }
     }
 
     fun onAddExtraTubeClick() {
         val state = _uiState.value
         if (state.extraTubeUsed || state.isLevelComplete || state.pourAnimation != null) return
         val prefs = preferences.value
+        if (prefs.coinBalance < EXTRA_TUBE_COIN_COST) {
+            soundEngine.playError(prefs.soundEnabled, prefs.hapticsEnabled)
+            _uiState.update {
+                it.copy(
+                    hintFeedback = "Need $EXTRA_TUBE_COIN_COST coins for +1 Tube (you have ${prefs.coinBalance}). Clear stages or earn daily rewards!"
+                )
+            }
+            return
+        }
         soundEngine.playSelect(prefs.soundEnabled, prefs.hapticsEnabled)
 
         val newId = (state.tubes.maxOfOrNull { it.id } ?: 0) + 1
@@ -930,7 +1021,46 @@ class GameBoardViewModel(
                 hasValidMovesLeft = true
             )
         }
-        viewModelScope.launch { persistActiveBoard() }
+        viewModelScope.launch {
+            val spent = repository.spendCoins(EXTRA_TUBE_COIN_COST)
+            if (spent) {
+                persistActiveBoard()
+            }
+        }
+    }
+
+    fun onPlacePaintingPiece(paintingId: String, pieceIndex: Int) {
+        val prefs = preferences.value
+        if (prefs.puzzlePieceBalance <= 0) {
+            soundEngine.playError(prefs.soundEnabled, prefs.hapticsEnabled)
+            _collectiblesFeedback.value = "Complete tubes or Mystery Stages to collect more Puzzle Pieces!"
+            return
+        }
+        viewModelScope.launch {
+            val outcome = repository.placePaintingPiece(paintingId, pieceIndex)
+            if (outcome.placed) {
+                val spec = CollectiblePaintings.findById(paintingId)
+                if (outcome.completedPainting) {
+                    soundEngine.playLevelComplete(prefs.soundEnabled, prefs.hapticsEnabled)
+                    _collectiblesFeedback.value =
+                        "${spec?.title ?: "Painting"} restored! +${outcome.coinsRewarded} Coins earned."
+                } else {
+                    soundEngine.playPour(0.75f, prefs.soundEnabled, prefs.hapticsEnabled)
+                    _collectiblesFeedback.value = null
+                }
+            }
+        }
+    }
+
+    fun onAutoPlaceNextPiece(paintingId: String) {
+        val spec = CollectiblePaintings.findById(paintingId) ?: return
+        val placedSet = preferences.value.paintingPlacedPieces[paintingId].orEmpty().toSet()
+        val nextIndex = (0 until spec.pieceCount).firstOrNull { it !in placedSet } ?: return
+        onPlacePaintingPiece(paintingId, nextIndex)
+    }
+
+    fun clearCollectiblesFeedback() {
+        _collectiblesFeedback.value = null
     }
 
     fun onShuffleThemeClick() {

@@ -9,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +75,7 @@ import com.example.ui.components.HintFeedbackBanner
 import com.example.ui.components.HintMoveOverlay
 import com.example.ui.components.HintTubeRole
 import com.example.ui.components.PhoneBottomActionDock
+import com.example.ui.components.PuzzlePieceDropBanner
 import com.example.ui.components.StuckBanner
 import com.example.ui.components.TabletControlRail
 import com.example.ui.components.VictoryCelebrationOverlay
@@ -95,7 +97,8 @@ fun GameBoardScreen(
     widthSizeClass: WindowWidthSizeClass,
     onOpenHome: () -> Unit = {},
     onOpenLevels: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -149,7 +152,9 @@ fun GameBoardScreen(
         onToggleSound = { viewModel.setSoundEnabled(!preferences.soundEnabled) },
         onOpenHome = onOpenHome,
         onOpenLevels = onOpenLevels,
-        onOpenSettings = onOpenSettings
+        onOpenSettings = onOpenSettings,
+        onOpenCollectibles = onOpenCollectibles,
+        onDismissPuzzlePieceBanner = viewModel::dismissPuzzlePieceBanner
     )
 }
 
@@ -180,7 +185,9 @@ fun GameBoardContent(
     onToggleSound: () -> Unit,
     onOpenHome: () -> Unit = {},
     onOpenLevels: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit = {},
+    onDismissPuzzlePieceBanner: () -> Unit = {}
 ) {
     val bgTop by animateColorAsState(theme.backgroundTop, tween(450), label = "bgTop")
     val bgBottom by animateColorAsState(theme.backgroundBottom, tween(450), label = "bgBottom")
@@ -223,13 +230,22 @@ fun GameBoardContent(
                 ) {
                     CompactTopHeader(
                         uiState = uiState,
+                        coinBalance = preferences.coinBalance,
+                        puzzlePieceBalance = preferences.puzzlePieceBalance,
                         timerEnabled = preferences.timerEnabled,
                         theme = theme,
                         showNavActions = false,
                         onShuffleThemeClick = onShuffleThemeClick,
                         onOpenHome = onOpenHome,
                         onOpenLevels = onOpenLevels,
-                        onOpenSettings = onOpenSettings
+                        onOpenSettings = onOpenSettings,
+                        onOpenCollectibles = onOpenCollectibles
+                    )
+                    PuzzlePieceDropBanner(
+                        message = uiState.puzzlePieceBannerText,
+                        theme = theme,
+                        onOpenGallery = onOpenCollectibles,
+                        onDismiss = onDismissPuzzlePieceBanner
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     PuzzleStageArea(
@@ -282,13 +298,23 @@ fun GameBoardContent(
             ) {
                 CompactTopHeader(
                     uiState = uiState,
+                    coinBalance = preferences.coinBalance,
+                    puzzlePieceBalance = preferences.puzzlePieceBalance,
                     timerEnabled = preferences.timerEnabled,
                     theme = theme,
                     showNavActions = true,
                     onShuffleThemeClick = onShuffleThemeClick,
                     onOpenHome = onOpenHome,
                     onOpenLevels = onOpenLevels,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    onOpenCollectibles = onOpenCollectibles
+                )
+
+                PuzzlePieceDropBanner(
+                    message = uiState.puzzlePieceBannerText,
+                    theme = theme,
+                    onOpenGallery = onOpenCollectibles,
+                    onDismiss = onDismissPuzzlePieceBanner
                 )
 
                 PuzzleStageArea(
@@ -346,6 +372,8 @@ fun GameBoardContent(
                 bestTierTimeMs = uiState.bestTierTimeMs,
                 tierLabel = uiState.tier.label,
                 hintsEarned = uiState.hintsEarnedOnWin,
+                coinsEarned = uiState.coinsEarnedOnWin,
+                puzzlePiecesEarned = uiState.puzzlePiecesEarnedInStage,
                 isDailyChallenge = uiState.isDailyChallenge,
                 dailyDisplayDate = uiState.dailyDisplayDate,
                 dailyStreak = dailyStreak,
@@ -373,13 +401,16 @@ fun GameBoardContent(
 @Composable
 private fun CompactTopHeader(
     uiState: GameUiState,
+    coinBalance: Int,
+    puzzlePieceBalance: Int,
     timerEnabled: Boolean,
     theme: StudioThemeSpec,
     showNavActions: Boolean,
     onShuffleThemeClick: () -> Unit,
     onOpenHome: () -> Unit,
     onOpenLevels: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -422,27 +453,70 @@ private fun CompactTopHeader(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(theme.accentSoft)
+                                .background(if (uiState.isMysteryStage) Color(0xFF3A3F54) else theme.accentSoft)
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .let { mod ->
+                                    if (uiState.isMysteryStage) mod.testTag("mystery_stage_badge") else mod
+                                }
                         ) {
                             Text(
-                                text = if (uiState.isDailyChallenge) "Daily" else uiState.tier.label,
+                                text = when {
+                                    uiState.isDailyChallenge -> "Daily"
+                                    uiState.isMysteryStage -> "? Mystery"
+                                    else -> uiState.tier.label
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = theme.accent,
+                                color = if (uiState.isMysteryStage) Color(0xFFF6D365) else theme.accent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Text(
-                        text = buildString {
-                            append("${uiState.colorCount} colors • ${uiState.tubes.size} tubes • ${uiState.moveCount} moves")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = theme.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${uiState.tubes.size} tubes • ${uiState.moveCount} moves",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = theme.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(theme.accentSoft.copy(alpha = 0.7f))
+                                .clickable(onClick = onOpenCollectibles)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .testTag("board_economy_pill")
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_coin),
+                                contentDescription = "Coins",
+                                tint = Color(0xFFD99A1E),
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "$coinBalance",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.textPrimary
+                            )
+                            Icon(
+                                painter = painterResource(R.drawable.ic_puzzle_piece),
+                                contentDescription = "Puzzle pieces",
+                                tint = theme.accent,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "$puzzlePieceBalance",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.textPrimary
+                            )
+                        }
+                    }
                     if (timerEnabled) {
                         val currentTime = formatElapsedDuration(uiState.elapsedTimeMs)
                         val bestText = uiState.bestTierTimeMs?.let { best ->

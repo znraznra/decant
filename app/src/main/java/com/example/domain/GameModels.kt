@@ -11,15 +11,35 @@ const val HINT_REWARD_DAILY_CHALLENGE = 2
 const val HINT_REWARD_DAILY_CHECKIN = 1
 const val HINT_REWARD_MINI_PUZZLE = 1
 
+const val MYSTERY_STAGE_INTERVAL = 10
+const val DEFAULT_COIN_BALANCE = 150
+const val EXTRA_TUBE_COIN_COST = 50
+const val COIN_REWARD_STANDARD_CLEAR = 20
+const val COIN_REWARD_MYSTERY_CLEAR = 35
+const val COIN_REWARD_DAILY_CHALLENGE = 50
+const val COIN_REWARD_PAINTING_COMPLETE = 40
+const val COIN_REWARD_DAILY_CHECKIN = 15
+const val COIN_REWARD_MINI_PUZZLE = 15
+const val COIN_REWARD_REPLAY = 5
+
+const val DEFAULT_PUZZLE_PIECE_BALANCE = 2
+const val PUZZLE_PIECE_DROP_CHANCE = 0.30f
+const val PAINTING_GRID_COLS = 3
+const val PAINTING_GRID_ROWS = 4
+const val PAINTING_PIECE_COUNT = PAINTING_GRID_COLS * PAINTING_GRID_ROWS
+
 @Serializable
 data class TubeModel(
     val id: Int,
     val segments: List<Int>,
-    val isExtraTube: Boolean = false
+    val isExtraTube: Boolean = false,
+    val hiddenCount: Int = 0
 ) {
     val isEmpty: Boolean get() = segments.isEmpty()
     val isFull: Boolean get() = segments.size >= TUBE_CAPACITY
     val topColor: Int? get() = segments.lastOrNull()
+    val effectiveHiddenCount: Int
+        get() = if (segments.size <= 1) 0 else hiddenCount.coerceIn(0, segments.size - 1)
     val isCompleted: Boolean
         get() = segments.size == TUBE_CAPACITY && segments.all { it == segments.first() }
 }
@@ -29,7 +49,8 @@ data class PourMove(
     val fromIndex: Int,
     val toIndex: Int,
     val colorId: Int,
-    val unitsMoved: Int
+    val unitsMoved: Int,
+    val revealedFromSegments: Int = 0
 )
 
 data class HintMove(
@@ -94,7 +115,8 @@ data class LevelSpec(
     val tier: DifficultyTier,
     val colorCount: Int,
     val tubes: List<TubeModel>,
-    val defaultTheme: StudioThemeId
+    val defaultTheme: StudioThemeId,
+    val isMysteryStage: Boolean = false
 )
 
 data class DailyChallengeSpec(
@@ -140,7 +162,7 @@ data class BackupDailyChallenge(
 
 @Serializable
 data class ProgressTransferPayload(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val appId: String = "decant",
     val highestUnlockedLevel: Int = 1,
     val completedLevels: Map<Int, Int> = emptyMap(),
@@ -158,6 +180,9 @@ data class ProgressTransferPayload(
     val hintBalance: Int = DEFAULT_HINT_BALANCE,
     val lastDailyHintDate: String = "",
     val bonusPuzzlesSolved: Int = 0,
+    val coinBalance: Int = DEFAULT_COIN_BALANCE,
+    val puzzlePieceBalance: Int = DEFAULT_PUZZLE_PIECE_BALANCE,
+    val paintingPlacedPieces: Map<String, List<Int>> = emptyMap(),
     val exportedAtMs: Long = 0L
 )
 
@@ -165,7 +190,14 @@ data class LevelCompletionResult(
     val isNewBestMoves: Boolean,
     val isNewBestTime: Boolean = false,
     val bestTierTimeMs: Long? = null,
-    val hintsEarned: Int = 0
+    val hintsEarned: Int = 0,
+    val coinsEarned: Int = 0
+)
+
+data class PlacePieceOutcome(
+    val placed: Boolean,
+    val completedPainting: Boolean = false,
+    val coinsRewarded: Int = 0
 )
 
 fun formatElapsedDuration(ms: Long): String {

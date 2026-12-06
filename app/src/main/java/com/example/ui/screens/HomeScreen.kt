@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.prefs.UserPreferences
+import com.example.domain.CollectiblePaintings
 import com.example.domain.DailyChallengeCardSummary
 import com.example.domain.PuzzleEngine
 import com.example.ui.components.EarnHintsDialog
@@ -91,7 +92,8 @@ fun HomeScreen(
     onPlayClick: () -> Unit,
     onPlayDailyChallenge: () -> Unit,
     onOpenLevels: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -120,6 +122,7 @@ fun HomeScreen(
         onPlayDailyChallenge = onPlayDailyChallenge,
         onOpenLevels = onOpenLevels,
         onOpenSettings = onOpenSettings,
+        onOpenCollectibles = onOpenCollectibles,
         onOpenEarnHints = viewModel::openEarnHintsDialog,
         onDismissEarnHints = viewModel::dismissEarnHintsDialog,
         onClaimDailyHint = viewModel::claimDailyFreeHint,
@@ -146,6 +149,7 @@ fun HomeScreenContent(
     onPlayDailyChallenge: () -> Unit,
     onOpenLevels: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit = {},
     onOpenEarnHints: () -> Unit = {},
     onDismissEarnHints: () -> Unit = {},
     onClaimDailyHint: () -> Unit = {},
@@ -237,6 +241,7 @@ fun HomeScreenContent(
                             onPlayDailyChallenge = onPlayDailyChallenge,
                             onOpenLevels = onOpenLevels,
                             onOpenSettings = onOpenSettings,
+                            onOpenCollectibles = onOpenCollectibles,
                             onShuffleThemeClick = onShuffleThemeClick,
                             onToggleSound = onToggleSound,
                             onToggleColorblind = onToggleColorblind
@@ -285,6 +290,7 @@ fun HomeScreenContent(
                         onPlayDailyChallenge = onPlayDailyChallenge,
                         onOpenLevels = onOpenLevels,
                         onOpenSettings = onOpenSettings,
+                        onOpenCollectibles = onOpenCollectibles,
                         onShuffleThemeClick = onShuffleThemeClick,
                         onToggleSound = onToggleSound,
                         onToggleColorblind = onToggleColorblind
@@ -652,6 +658,7 @@ private fun MainActionHub(
     onPlayDailyChallenge: () -> Unit,
     onOpenLevels: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCollectibles: () -> Unit,
     onShuffleThemeClick: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleColorblind: () -> Unit
@@ -669,16 +676,18 @@ private fun MainActionHub(
         val (standardTier, standardColors) = remember(standardActiveLevel) {
             PuzzleEngine.difficultyForLevel(standardActiveLevel)
         }
+        val isMystery = PuzzleEngine.isMysteryLevel(standardActiveLevel)
         val hasStandardProgress = !uiState.isDailyChallenge && uiState.moveCount > 0 && !uiState.isLevelComplete
         val playTitle = if (hasStandardProgress) {
             "Continue Level $standardActiveLevel"
         } else {
             "Play Level $standardActiveLevel"
         }
-        val playSubtitle = if (hasStandardProgress) {
-            "${uiState.moveCount} moves played • ${standardTier.label}"
-        } else {
-            "${standardTier.label} • $standardColors Colors"
+        val playSubtitle = when {
+            hasStandardProgress && isMystery -> "${uiState.moveCount} moves played • Mystery Stage"
+            hasStandardProgress -> "${uiState.moveCount} moves played • ${standardTier.label}"
+            isMystery -> "Mystery Stage • Guaranteed Piece Drop"
+            else -> "${standardTier.label} • $standardColors Colors"
         }
 
         Button(
@@ -735,6 +744,15 @@ private fun MainActionHub(
                 modifier = Modifier.weight(1f)
             )
         }
+
+        CollectiblesGalleryBannerCard(
+            completedPaintings = CollectiblePaintings.completedPaintingCount(preferences.paintingPlacedPieces),
+            totalPaintings = CollectiblePaintings.allPaintings.size,
+            pieceBalance = preferences.puzzlePieceBalance,
+            coinBalance = preferences.coinBalance,
+            theme = theme,
+            onClick = onOpenCollectibles
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -978,6 +996,111 @@ private fun QuickStudioChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun CollectiblesGalleryBannerCard(
+    completedPaintings: Int,
+    totalPaintings: Int,
+    pieceBalance: Int,
+    coinBalance: Int,
+    theme: StudioThemeSpec,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = theme.cardBackground,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, theme.cardBorder, RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("home_collectibles_button")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(theme.accentSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_puzzle_piece),
+                    contentDescription = "Art Gallery",
+                    tint = theme.accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Art Gallery",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = theme.textPrimary,
+                    maxLines = 1
+                )
+                Text(
+                    text = "$completedPaintings/$totalPaintings Masterworks restored",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.textSecondary,
+                    maxLines = 1
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(theme.accentSoft)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_puzzle_piece),
+                            contentDescription = null,
+                            tint = theme.accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "$pieceBalance",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = theme.accent
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFFD99A1E).copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_coin),
+                            contentDescription = null,
+                            tint = Color(0xFFD99A1E),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "$coinBalance",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = theme.textPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }

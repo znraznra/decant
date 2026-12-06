@@ -13,6 +13,10 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.transfer.ProgressTransferCodec
 import com.example.domain.BackupActiveSession
 import com.example.domain.BackupDailyChallenge
+import com.example.domain.COIN_REWARD_DAILY_CHALLENGE
+import com.example.domain.COIN_REWARD_MYSTERY_CLEAR
+import com.example.domain.COIN_REWARD_REPLAY
+import com.example.domain.COIN_REWARD_STANDARD_CLEAR
 import com.example.domain.DailyChallengeSpec
 import com.example.domain.DifficultyTier
 import com.example.domain.HINT_REWARD_DAILY_CHALLENGE
@@ -22,6 +26,7 @@ import com.example.domain.HINT_REWARD_MINI_PUZZLE
 import com.example.domain.ImportSummary
 import com.example.domain.LevelCompletionResult
 import com.example.domain.MAX_UNDO_PER_STAGE
+import com.example.domain.PlacePieceOutcome
 import com.example.domain.PourMove
 import com.example.domain.ProgressTransferPayload
 import com.example.domain.PuzzleEngine
@@ -98,6 +103,10 @@ interface GameProgressStore {
     suspend fun consumeHint(): Boolean
     suspend fun claimDailyFreeHint(dateKey: String, amount: Int = HINT_REWARD_DAILY_CHECKIN): Boolean
     suspend fun rewardMiniBonusPuzzle(amount: Int = HINT_REWARD_MINI_PUZZLE): Int
+    suspend fun spendCoins(amount: Int): Boolean
+    suspend fun addCoins(amount: Int)
+    suspend fun addPuzzlePieces(amount: Int)
+    suspend fun placePaintingPiece(paintingId: String, pieceIndex: Int): PlacePieceOutcome
 }
 
 class ProgressRepository(
@@ -216,6 +225,12 @@ class ProgressRepository(
                 hintsEarned = 1
             }
         }
+        val coinsEarned = when {
+            isFirstClear && PuzzleEngine.isMysteryLevel(levelNumber) -> COIN_REWARD_MYSTERY_CLEAR
+            isFirstClear -> COIN_REWARD_STANDARD_CLEAR
+            else -> COIN_REWARD_REPLAY
+        }
+        preferences.addCoins(coinsEarned)
 
         val (tier, _) = PuzzleEngine.difficultyForLevel(levelNumber)
         val tierResult = recordTierTimeIfBest(tier, validTime, levelNumber, nowMs)
@@ -223,7 +238,8 @@ class ProgressRepository(
             isNewBestMoves = isNewBestMoves,
             isNewBestTime = tierResult.first,
             bestTierTimeMs = tierResult.second,
-            hintsEarned = hintsEarned
+            hintsEarned = hintsEarned,
+            coinsEarned = coinsEarned
         )
     }
 
@@ -375,13 +391,16 @@ class ProgressRepository(
             preferences.addHints(HINT_REWARD_DAILY_CHALLENGE)
             hintsEarned = HINT_REWARD_DAILY_CHALLENGE
         }
+        val coinsEarned = if (isFirstClear) COIN_REWARD_DAILY_CHALLENGE else COIN_REWARD_REPLAY
+        preferences.addCoins(coinsEarned)
         val tier = DifficultyTier.entries[existing.tierOrdinal.coerceIn(0, DifficultyTier.entries.lastIndex)]
         val tierResult = recordTierTimeIfBest(tier, elapsedTimeMs.takeIf { it > 0L }, 0, nowMs)
         return LevelCompletionResult(
             isNewBestMoves = isNewBestMoves,
             isNewBestTime = tierResult.first,
             bestTierTimeMs = tierResult.second,
-            hintsEarned = hintsEarned
+            hintsEarned = hintsEarned,
+            coinsEarned = coinsEarned
         )
     }
 
@@ -458,6 +477,9 @@ class ProgressRepository(
             hintBalance = prefs.hintBalance,
             lastDailyHintDate = prefs.lastDailyHintDate,
             bonusPuzzlesSolved = prefs.bonusPuzzlesSolved,
+            coinBalance = prefs.coinBalance,
+            puzzlePieceBalance = prefs.puzzlePieceBalance,
+            paintingPlacedPieces = prefs.paintingPlacedPieces,
             exportedAtMs = System.currentTimeMillis()
         )
     }
@@ -542,6 +564,11 @@ class ProgressRepository(
             hintBalance = merged.hintBalance,
             lastDailyHintDate = merged.lastDailyHintDate,
             bonusPuzzlesSolved = merged.bonusPuzzlesSolved
+        )
+        preferences.replaceCollectibleState(
+            coinBalance = merged.coinBalance,
+            puzzlePieceBalance = merged.puzzlePieceBalance,
+            paintingPlacedPieces = merged.paintingPlacedPieces
         )
         if (importSettings) {
             applyPreferencesFromBackup(incoming)
@@ -653,6 +680,11 @@ class ProgressRepository(
             lastDailyHintDate = incoming.lastDailyHintDate,
             bonusPuzzlesSolved = incoming.bonusPuzzlesSolved
         )
+        preferences.replaceCollectibleState(
+            coinBalance = incoming.coinBalance,
+            puzzlePieceBalance = incoming.puzzlePieceBalance,
+            paintingPlacedPieces = incoming.paintingPlacedPieces
+        )
         applyPreferencesFromBackup(incoming)
 
         return ImportSummary(
@@ -722,6 +754,14 @@ class ProgressRepository(
         preferences.claimDailyFreeHint(dateKey, amount)
     override suspend fun rewardMiniBonusPuzzle(amount: Int): Int =
         preferences.rewardMiniBonusPuzzle(amount)
+    override suspend fun spendCoins(amount: Int): Boolean =
+        preferences.spendCoins(amount)
+    override suspend fun addCoins(amount: Int) =
+        preferences.addCoins(amount)
+    override suspend fun addPuzzlePieces(amount: Int) =
+        preferences.addPuzzlePieces(amount)
+    override suspend fun placePaintingPiece(paintingId: String, pieceIndex: Int): PlacePieceOutcome =
+        preferences.placePaintingPiece(paintingId, pieceIndex)
 
     data class ActiveSessionSnapshot(
         val currentLevel: Int,
