@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -181,6 +183,7 @@ fun CollectiblesScreen(
                     ) {
                         GalleryTabsRow(
                             selectedGallery = selectedGallery,
+                            placedPieces = preferences.paintingPlacedPieces,
                             theme = theme,
                             onSelectGallery = { selectedGallery = it }
                         )
@@ -225,6 +228,7 @@ fun CollectiblesScreen(
             } else {
                 GalleryTabsRow(
                     selectedGallery = selectedGallery,
+                    placedPieces = preferences.paintingPlacedPieces,
                     theme = theme,
                     onSelectGallery = { selectedGallery = it }
                 )
@@ -396,6 +400,7 @@ private fun CollectiblesTopBar(
 @Composable
 private fun GalleryTabsRow(
     selectedGallery: PaintingGallery,
+    placedPieces: Map<String, List<Int>>,
     theme: StudioThemeSpec,
     onSelectGallery: (PaintingGallery) -> Unit
 ) {
@@ -405,6 +410,12 @@ private fun GalleryTabsRow(
     ) {
         PaintingGallery.entries.forEach { gallery ->
             val selected = gallery == selectedGallery
+            val galleryPaintings = remember(gallery) {
+                CollectiblePaintings.paintingsForGallery(gallery)
+            }
+            val completedCount = remember(galleryPaintings, placedPieces) {
+                galleryPaintings.count { CollectiblePaintings.isPaintingCompleted(it, placedPieces) }
+            }
             Surface(
                 color = if (selected) theme.accentSoft else theme.cardBackground,
                 shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
@@ -420,9 +431,9 @@ private fun GalleryTabsRow(
                     .clickable { onSelectGallery(gallery) }
                     .testTag("gallery_tab_${gallery.name.lowercase()}")
             ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = gallery.title.uppercase(),
@@ -432,6 +443,12 @@ private fun GalleryTabsRow(
                         color = if (selected) theme.accent else theme.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$completedCount/${galleryPaintings.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) theme.accent.copy(alpha = 0.85f) else theme.textSecondary.copy(alpha = 0.8f),
+                        maxLines = 1
                     )
                 }
             }
@@ -447,6 +464,14 @@ private fun PaintingThumbnailStrip(
     theme: StudioThemeSpec,
     onSelectPainting: (String) -> Unit
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(paintings, selectedId) {
+        val idx = paintings.indexOfFirst { it.id == selectedId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
+
     Surface(
         color = theme.cardBackground.copy(alpha = 0.85f),
         shape = RoundedCornerShape(16.dp),
@@ -454,15 +479,14 @@ private fun PaintingThumbnailStrip(
             .fillMaxWidth()
             .border(1.dp, theme.cardBorder, RoundedCornerShape(16.dp))
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+        LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            paintings.forEach { spec ->
+            items(paintings, key = { it.id }) { spec ->
                 val unlocked = CollectiblePaintings.isPaintingUnlocked(spec.id, placedPieces)
                 val completed = CollectiblePaintings.isPaintingCompleted(spec, placedPieces)
                 val count = placedPieces[spec.id].orEmpty().distinct().size

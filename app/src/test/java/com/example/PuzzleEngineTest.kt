@@ -255,7 +255,12 @@ class PuzzleEngineTest {
 
     @Test
     fun collectiblePaintings_unlockSequenceAndCompletionWorkCorrectly() {
-        assertEquals(12, CollectiblePaintings.allPaintings.size)
+        assertEquals(50, CollectiblePaintings.allPaintings.size)
+        assertEquals(50, CollectiblePaintings.allPaintings.map { it.id }.distinct().size)
+        CollectiblePaintings.allPaintings.forEach { spec ->
+            assertEquals("Piece count for ${spec.id}", PAINTING_PIECE_COUNT, spec.pieceCount)
+            assertTrue("Positive aspectRatio for ${spec.id}", spec.aspectRatio > 0f)
+        }
         assertTrue(CollectiblePaintings.isPaintingUnlocked("mona_lisa", emptyMap()))
         assertTrue(CollectiblePaintings.isPaintingUnlocked("water_lilies", emptyMap()))
         assertTrue(CollectiblePaintings.isPaintingUnlocked("great_wave", emptyMap()))
