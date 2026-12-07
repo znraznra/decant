@@ -696,7 +696,7 @@ private fun BottomActionPill(
                     text = if (pieceBalance > 0) {
                         "Place Piece ($placedCount/${painting.pieceCount})"
                     } else {
-                        "$placedCount/${painting.pieceCount} Placed • Complete Tubes for Pieces"
+                        "$placedCount/${painting.pieceCount} Placed • Sort Glowing Fluid in Stages"
                     },
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1

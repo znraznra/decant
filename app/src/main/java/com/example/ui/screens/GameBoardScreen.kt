@@ -471,6 +471,31 @@ private fun CompactTopHeader(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (uiState.activeGlowingPieceColorId != null && !uiState.isLevelComplete) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFFCA28).copy(alpha = 0.20f))
+                                    .border(1.dp, Color(0xFFFFCA28).copy(alpha = 0.70f), CircleShape)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("glowing_piece_badge")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_puzzle_piece),
+                                    contentDescription = "Puzzle piece hiding in glowing fluid",
+                                    tint = Color(0xFFE09F1F),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Glow",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (theme.isDark) Color(0xFFFFE082) else Color(0xFF9A6700),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -665,6 +690,7 @@ private fun PuzzleStageArea(
                             isSelected = uiState.selectedTubeIndex == idx,
                             isValidTarget = idx in uiState.validTargetIndices,
                             hintRole = hintRole,
+                            glowingColorId = uiState.activeGlowingPieceColorId,
                             shakeTrigger = if (uiState.invalidShakeIndex == idx) uiState.invalidShakeTick else 0,
                             pourAnimation = uiState.pourAnimation,
                             colorblindEnabled = colorblindEnabled,
@@ -704,7 +730,8 @@ private fun PuzzleStageArea(
                     from = fromPos,
                     to = toPos,
                     color = colorSpec.topColor,
-                    progress = anim.progress
+                    progress = anim.progress,
+                    isGlowing = anim.colorId == uiState.activeGlowingPieceColorId
                 )
             }
         } else if (hint != null) {
@@ -738,7 +765,8 @@ private fun PourStreamCanvas(
     from: Offset,
     to: Offset,
     color: Color,
-    progress: Float
+    progress: Float,
+    isGlowing: Boolean = false
 ) {
     val streamPath = remember { Path() }
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -748,6 +776,13 @@ private fun PourStreamCanvas(
         streamPath.moveTo(from.x, from.y)
         streamPath.quadraticTo(midX, arcHeight, to.x, to.y + 18.dp.toPx())
         val alpha = sin(progress * PI.toFloat()).coerceIn(0.25f, 1f)
+        if (isGlowing) {
+            drawPath(
+                path = streamPath,
+                color = Color(0xFFFFD54F).copy(alpha = alpha * 0.55f),
+                style = Stroke(width = 13.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
         drawPath(
             path = streamPath,
             color = color.copy(alpha = alpha * 0.85f),
@@ -755,8 +790,8 @@ private fun PourStreamCanvas(
         )
         drawPath(
             path = streamPath,
-            color = Color.White.copy(alpha = alpha * 0.35f),
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            color = if (isGlowing) Color(0xFFFFF8C4).copy(alpha = alpha * 0.78f) else Color.White.copy(alpha = alpha * 0.35f),
+            style = Stroke(width = if (isGlowing) 3.4.dp.toPx() else 2.5.dp.toPx(), cap = StrokeCap.Round)
         )
     }
 }

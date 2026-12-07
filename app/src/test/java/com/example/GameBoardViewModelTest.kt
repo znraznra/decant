@@ -818,13 +818,13 @@ class GameBoardViewModelTest {
     }
 
     @Test
-    fun mysteryStage_everyTenLevels_coversLowerSegments_uncoversOnPour_andGuaranteesPuzzleDrop() = runTest {
+    fun mysteryStage_everyTenLevels_coversLowerSegments_andFollowsPureRngPieceSpawn() = runTest {
         val vm = GameBoardViewModel(
             repository = store,
             soundEngine = soundRecorder,
             pourAnimationDurationMs = 0L,
             computationDispatcher = testDispatcher,
-            pieceDropRollProvider = { 0.99f } // Never drops randomly — relies on Mystery Stage guarantee
+            pieceDropRollProvider = { 0.99f } // Never drops when RNG roll fails — Mystery Stage is NOT predetermined
         )
         advanceUntilIdle()
 
@@ -833,6 +833,7 @@ class GameBoardViewModelTest {
 
         val initial = viewModelStateOr(vm)
         assertTrue(initial.isMysteryStage)
+        assertNull(initial.activeGlowingPieceColorId)
         val nonEmpty = initial.tubes.filter { !it.isEmpty }
         assertTrue(nonEmpty.isNotEmpty())
         assertTrue(nonEmpty.all { it.effectiveHiddenCount == TUBE_CAPACITY - 1 })
@@ -853,7 +854,7 @@ class GameBoardViewModelTest {
         advanceUntilIdle()
         assertEquals(initial.tubes, vm.uiState.value.tubes)
 
-        // Guaranteed puzzle piece drop on Mystery Stage completion
+        // When pure RNG fails (0.99f), even completing a Mystery Stage earns 0 puzzle pieces
         val piecesBefore = vm.preferences.value.puzzlePieceBalance
         val coinsBefore = vm.preferences.value.coinBalance
         val mysteryBoardOneMoveFromWin = listOf(
@@ -867,7 +868,10 @@ class GameBoardViewModelTest {
             tubes = mysteryBoardOneMoveFromWin,
             undoStack = emptyList(),
             extraTubeUsed = false,
-            moveCount = 4
+            moveCount = 4,
+            puzzlePieceColorId = null,
+            puzzlePieceCollected = false,
+            puzzlePieceRolled = true
         )
         val vm2 = GameBoardViewModel(
             repository = store,
@@ -882,15 +886,16 @@ class GameBoardViewModelTest {
         advanceUntilIdle()
 
         assertTrue(vm2.uiState.value.isLevelComplete)
-        assertEquals(1, vm2.uiState.value.puzzlePiecesEarnedInStage)
-        assertEquals(piecesBefore + 1, vm2.preferences.value.puzzlePieceBalance)
+        assertEquals(0, vm2.uiState.value.puzzlePiecesEarnedInStage)
+        assertEquals(piecesBefore, vm2.preferences.value.puzzlePieceBalance)
         assertEquals(COIN_REWARD_MYSTERY_CLEAR, vm2.uiState.value.coinsEarnedOnWin)
         assertEquals(coinsBefore + COIN_REWARD_MYSTERY_CLEAR, vm2.preferences.value.coinBalance)
     }
 
     @Test
-    fun tubeCompletion_puzzlePieceDrop_respectsRollAndPreventsDoubleDropOnUndo() = runTest {
-        var nextRoll = 0.12f
+    fun stageInstance_puzzlePieceDrop_spawnsRareGlowingFluid_awardsOneMax_andBlocksRestartFarm() = runTest {
+        assertEquals(0, DEFAULT_PUZZLE_PIECE_BALANCE)
+        var nextRoll = 0.05f
         val board = listOf(
             TubeModel(id = 0, segments = listOf(0, 0, 0)),
             TubeModel(id = 1, segments = listOf(0)),
@@ -911,34 +916,51 @@ class GameBoardViewModelTest {
             soundEngine = soundRecorder,
             pourAnimationDurationMs = 0L,
             computationDispatcher = testDispatcher,
-            pieceDropRollProvider = { nextRoll }
+            pieceDropRollProvider = { nextRoll },
+            pieceColorRollProvider = { _ -> 0 } // Selects first uncompleted visible color (0)
         )
         advanceUntilIdle()
 
+        assertEquals(0, vm.uiState.value.activeGlowingPieceColorId)
         val initialPieces = vm.preferences.value.puzzlePieceBalance
-        // Complete color 0 in tube 0 (board remains incomplete because tube 3 & 4 aren't merged yet)
+
+        // Completing a NON-glowing color (2) must NOT award a puzzle piece
+        vm.onTubeClick(4)
+        vm.onTubeClick(3)
+        advanceUntilIdle()
+        assertEquals(initialPieces, vm.preferences.value.puzzlePieceBalance)
+        assertEquals(0, vm.uiState.value.puzzlePiecesEarnedInStage)
+        assertEquals(0, vm.uiState.value.activeGlowingPieceColorId)
+
+        // Completing the GLOWING color (0) awards strictly +1 piece and clears active glow
         vm.onTubeClick(1)
         vm.onTubeClick(0)
         advanceUntilIdle()
-
         assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
         assertEquals(1, vm.uiState.value.puzzlePiecesEarnedInStage)
-        assertTrue(vm.uiState.value.puzzlePieceBannerText?.contains("Puzzle Piece") == true)
+        assertNull(vm.uiState.value.activeGlowingPieceColorId)
+        assertTrue(vm.uiState.value.puzzlePieceCollectedInStage)
+        assertTrue(vm.uiState.value.puzzlePieceBannerText?.contains("+1 Jigsaw Piece") == true)
 
-        // Undo and re-complete color 0 -> must NOT double-drop
+        // Undo + re-complete does NOT double-drop
         vm.onUndoClick()
         advanceUntilIdle()
         vm.onTubeClick(1)
         vm.onTubeClick(0)
         advanceUntilIdle()
         assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
+        assertEquals(1, vm.uiState.value.puzzlePiecesEarnedInStage)
 
-        // High roll (>= 0.30f) does not drop when completing color 2
+        // Next stage with high roll (0.85f) spawns NO glowing piece, and mid-stage restart cannot re-roll RNG
         nextRoll = 0.85f
-        vm.onTubeClick(4)
-        vm.onTubeClick(3)
+        vm.loadLevel(3)
         advanceUntilIdle()
-        assertEquals(initialPieces + 1, vm.preferences.value.puzzlePieceBalance)
+        assertNull(vm.uiState.value.activeGlowingPieceColorId)
+
+        nextRoll = 0.01f
+        vm.restartLevel()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.activeGlowingPieceColorId)
     }
 
     @Test
@@ -1056,7 +1078,10 @@ class GameBoardViewModelTest {
             extraTubeUsed: Boolean,
             moveCount: Int,
             initialTubes: List<TubeModel>,
-            elapsedTimeMs: Long
+            elapsedTimeMs: Long,
+            puzzlePieceColorId: Int?,
+            puzzlePieceCollected: Boolean,
+            puzzlePieceRolled: Boolean
         ) {
             val resolvedInitial = initialTubes.ifEmpty { session?.initialTubes ?: tubes }
             session = ProgressRepository.ActiveSessionSnapshot(
@@ -1068,7 +1093,10 @@ class GameBoardViewModelTest {
                 extraTubeUsed = extraTubeUsed,
                 moveCount = moveCount,
                 initialTubes = resolvedInitial,
-                elapsedTimeMs = elapsedTimeMs
+                elapsedTimeMs = elapsedTimeMs,
+                puzzlePieceColorId = puzzlePieceColorId,
+                puzzlePieceCollected = puzzlePieceCollected,
+                puzzlePieceRolled = puzzlePieceRolled
             )
         }
 
@@ -1167,7 +1195,10 @@ class GameBoardViewModelTest {
             remainingUndos: Int,
             extraTubeUsed: Boolean,
             moveCount: Int,
-            elapsedTimeMs: Long
+            elapsedTimeMs: Long,
+            puzzlePieceColorId: Int?,
+            puzzlePieceCollected: Boolean,
+            puzzlePieceRolled: Boolean
         ) {
             val existing = dailySnapshots[dateKey] ?: return
             dailySnapshots[dateKey] = existing.copy(
@@ -1177,7 +1208,10 @@ class GameBoardViewModelTest {
                 remainingUndos = remainingUndos,
                 extraTubeUsed = extraTubeUsed,
                 moveCount = moveCount,
-                elapsedTimeMs = elapsedTimeMs
+                elapsedTimeMs = elapsedTimeMs,
+                puzzlePieceColorId = puzzlePieceColorId,
+                puzzlePieceCollected = puzzlePieceCollected,
+                puzzlePieceRolled = puzzlePieceRolled
             )
             syncDailyEntitiesFlow()
         }

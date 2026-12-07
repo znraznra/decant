@@ -686,7 +686,7 @@ private fun MainActionHub(
         val playSubtitle = when {
             hasStandardProgress && isMystery -> "${uiState.moveCount} moves played • Mystery Stage"
             hasStandardProgress -> "${uiState.moveCount} moves played • ${standardTier.label}"
-            isMystery -> "Mystery Stage • Guaranteed Piece Drop"
+            isMystery -> "Mystery Stage • ? Covered Layers"
             else -> "${standardTier.label} • $standardColors Colors"
         }
 

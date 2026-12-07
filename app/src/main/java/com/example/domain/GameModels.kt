@@ -22,8 +22,8 @@ const val COIN_REWARD_DAILY_CHECKIN = 15
 const val COIN_REWARD_MINI_PUZZLE = 15
 const val COIN_REWARD_REPLAY = 5
 
-const val DEFAULT_PUZZLE_PIECE_BALANCE = 2
-const val PUZZLE_PIECE_DROP_CHANCE = 0.30f
+const val DEFAULT_PUZZLE_PIECE_BALANCE = 0
+const val PUZZLE_PIECE_DROP_CHANCE = 0.18f
 const val PAINTING_GRID_COLS = 3
 const val PAINTING_GRID_ROWS = 4
 const val PAINTING_PIECE_COUNT = PAINTING_GRID_COLS * PAINTING_GRID_ROWS
@@ -138,7 +138,10 @@ data class BackupActiveSession(
     val extraTubeUsed: Boolean,
     val moveCount: Int,
     val updatedAtMs: Long = 0L,
-    val elapsedTimeMs: Long = 0L
+    val elapsedTimeMs: Long = 0L,
+    val puzzlePieceColorId: Int? = null,
+    val puzzlePieceCollected: Boolean = false,
+    val puzzlePieceRolled: Boolean = false
 )
 
 @Serializable
@@ -157,7 +160,10 @@ data class BackupDailyChallenge(
     val bestMoves: Int? = null,
     val completedAtMs: Long? = null,
     val updatedAtMs: Long = 0L,
-    val elapsedTimeMs: Long = 0L
+    val elapsedTimeMs: Long = 0L,
+    val puzzlePieceColorId: Int? = null,
+    val puzzlePieceCollected: Boolean = false,
+    val puzzlePieceRolled: Boolean = false
 )
 
 @Serializable

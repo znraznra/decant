@@ -56,7 +56,10 @@ interface GameProgressStore {
         extraTubeUsed: Boolean,
         moveCount: Int,
         initialTubes: List<TubeModel> = emptyList(),
-        elapsedTimeMs: Long = 0L
+        elapsedTimeMs: Long = 0L,
+        puzzlePieceColorId: Int? = null,
+        puzzlePieceCollected: Boolean = false,
+        puzzlePieceRolled: Boolean = false
     )
     suspend fun markLevelCompleted(
         levelNumber: Int,
@@ -77,7 +80,10 @@ interface GameProgressStore {
         remainingUndos: Int,
         extraTubeUsed: Boolean,
         moveCount: Int,
-        elapsedTimeMs: Long = 0L
+        elapsedTimeMs: Long = 0L,
+        puzzlePieceColorId: Int? = null,
+        puzzlePieceCollected: Boolean = false,
+        puzzlePieceRolled: Boolean = false
     )
 
     suspend fun markDailyChallengeCompleted(
@@ -155,7 +161,10 @@ class ProgressRepository(
             extraTubeUsed = entity.extraTubeUsed,
             moveCount = entity.moveCount,
             initialTubes = initialTubes,
-            elapsedTimeMs = entity.elapsedTimeMs.coerceAtLeast(0L)
+            elapsedTimeMs = entity.elapsedTimeMs.coerceAtLeast(0L),
+            puzzlePieceColorId = entity.puzzlePieceColorId,
+            puzzlePieceCollected = entity.puzzlePieceCollected,
+            puzzlePieceRolled = entity.puzzlePieceRolled
         )
     }
 
@@ -168,7 +177,10 @@ class ProgressRepository(
         extraTubeUsed: Boolean,
         moveCount: Int,
         initialTubes: List<TubeModel>,
-        elapsedTimeMs: Long
+        elapsedTimeMs: Long,
+        puzzlePieceColorId: Int?,
+        puzzlePieceCollected: Boolean,
+        puzzlePieceRolled: Boolean
     ) {
         val resolvedInitial = initialTubes.ifEmpty { tubes }
         dao.saveActiveSession(
@@ -183,7 +195,10 @@ class ProgressRepository(
                 extraTubeUsed = extraTubeUsed,
                 moveCount = moveCount,
                 updatedAtMs = System.currentTimeMillis(),
-                elapsedTimeMs = elapsedTimeMs.coerceAtLeast(0L)
+                elapsedTimeMs = elapsedTimeMs.coerceAtLeast(0L),
+                puzzlePieceColorId = puzzlePieceColorId,
+                puzzlePieceCollected = puzzlePieceCollected,
+                puzzlePieceRolled = puzzlePieceRolled
             )
         )
     }
@@ -299,7 +314,10 @@ class ProgressRepository(
                     moveCount = existing.moveCount,
                     isCompleted = existing.isCompleted,
                     bestMoves = existing.bestMoves,
-                    elapsedTimeMs = existing.elapsedTimeMs.coerceAtLeast(0L)
+                    elapsedTimeMs = existing.elapsedTimeMs.coerceAtLeast(0L),
+                    puzzlePieceColorId = existing.puzzlePieceColorId,
+                    puzzlePieceCollected = existing.puzzlePieceCollected,
+                    puzzlePieceRolled = existing.puzzlePieceRolled
                 )
             }
         }
@@ -321,7 +339,10 @@ class ProgressRepository(
             bestMoves = null,
             completedAtMs = null,
             updatedAtMs = System.currentTimeMillis(),
-            elapsedTimeMs = 0L
+            elapsedTimeMs = 0L,
+            puzzlePieceColorId = null,
+            puzzlePieceCollected = false,
+            puzzlePieceRolled = false
         )
         dao.upsertDailyChallenge(entity)
         return DailyChallengeSnapshot(
@@ -337,7 +358,10 @@ class ProgressRepository(
             moveCount = 0,
             isCompleted = false,
             bestMoves = null,
-            elapsedTimeMs = 0L
+            elapsedTimeMs = 0L,
+            puzzlePieceColorId = null,
+            puzzlePieceCollected = false,
+            puzzlePieceRolled = false
         )
     }
 
@@ -349,7 +373,10 @@ class ProgressRepository(
         remainingUndos: Int,
         extraTubeUsed: Boolean,
         moveCount: Int,
-        elapsedTimeMs: Long
+        elapsedTimeMs: Long,
+        puzzlePieceColorId: Int?,
+        puzzlePieceCollected: Boolean,
+        puzzlePieceRolled: Boolean
     ) {
         val existing = dao.getDailyChallenge(dateKey) ?: return
         dao.upsertDailyChallenge(
@@ -361,7 +388,10 @@ class ProgressRepository(
                 extraTubeUsed = extraTubeUsed,
                 moveCount = moveCount,
                 updatedAtMs = System.currentTimeMillis(),
-                elapsedTimeMs = elapsedTimeMs.coerceAtLeast(0L)
+                elapsedTimeMs = elapsedTimeMs.coerceAtLeast(0L),
+                puzzlePieceColorId = puzzlePieceColorId,
+                puzzlePieceCollected = puzzlePieceCollected,
+                puzzlePieceRolled = puzzlePieceRolled
             )
         )
     }
@@ -434,7 +464,10 @@ class ProgressRepository(
                 extraTubeUsed = s.extraTubeUsed,
                 moveCount = s.moveCount,
                 updatedAtMs = s.updatedAtMs,
-                elapsedTimeMs = s.elapsedTimeMs
+                elapsedTimeMs = s.elapsedTimeMs,
+                puzzlePieceColorId = s.puzzlePieceColorId,
+                puzzlePieceCollected = s.puzzlePieceCollected,
+                puzzlePieceRolled = s.puzzlePieceRolled
             )
         }
         val backupDaily = dailyRows.map { d ->
@@ -453,7 +486,10 @@ class ProgressRepository(
                 bestMoves = d.bestMoves,
                 completedAtMs = d.completedAtMs,
                 updatedAtMs = d.updatedAtMs,
-                elapsedTimeMs = d.elapsedTimeMs
+                elapsedTimeMs = d.elapsedTimeMs,
+                puzzlePieceColorId = d.puzzlePieceColorId,
+                puzzlePieceCollected = d.puzzlePieceCollected,
+                puzzlePieceRolled = d.puzzlePieceRolled
             )
         }
 
@@ -614,7 +650,10 @@ class ProgressRepository(
                 extraTubeUsed = s.extraTubeUsed,
                 moveCount = s.moveCount.coerceAtLeast(0),
                 updatedAtMs = if (s.updatedAtMs > 0L) s.updatedAtMs else stamp,
-                elapsedTimeMs = s.elapsedTimeMs.coerceAtLeast(0L)
+                elapsedTimeMs = s.elapsedTimeMs.coerceAtLeast(0L),
+                puzzlePieceColorId = s.puzzlePieceColorId,
+                puzzlePieceCollected = s.puzzlePieceCollected,
+                puzzlePieceRolled = s.puzzlePieceRolled
             )
         }
 
@@ -635,7 +674,10 @@ class ProgressRepository(
                 bestMoves = row.bestMoves,
                 completedAtMs = row.completedAtMs,
                 updatedAtMs = if (row.updatedAtMs > 0L) row.updatedAtMs else stamp,
-                elapsedTimeMs = row.elapsedTimeMs.coerceAtLeast(0L)
+                elapsedTimeMs = row.elapsedTimeMs.coerceAtLeast(0L),
+                puzzlePieceColorId = row.puzzlePieceColorId,
+                puzzlePieceCollected = row.puzzlePieceCollected,
+                puzzlePieceRolled = row.puzzlePieceRolled
             )
         }
         for ((dateKey, moves) in incoming.completedDailyMoves) {
@@ -772,7 +814,10 @@ class ProgressRepository(
         val extraTubeUsed: Boolean,
         val moveCount: Int,
         val initialTubes: List<TubeModel> = emptyList(),
-        val elapsedTimeMs: Long = 0L
+        val elapsedTimeMs: Long = 0L,
+        val puzzlePieceColorId: Int? = null,
+        val puzzlePieceCollected: Boolean = false,
+        val puzzlePieceRolled: Boolean = false
     )
 
     data class DailyChallengeSnapshot(
@@ -788,6 +833,9 @@ class ProgressRepository(
         val moveCount: Int,
         val isCompleted: Boolean,
         val bestMoves: Int?,
-        val elapsedTimeMs: Long = 0L
+        val elapsedTimeMs: Long = 0L,
+        val puzzlePieceColorId: Int? = null,
+        val puzzlePieceCollected: Boolean = false,
+        val puzzlePieceRolled: Boolean = false
     )
 }

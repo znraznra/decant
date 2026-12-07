@@ -25,7 +25,10 @@ data class ActiveSessionEntity(
     val extraTubeUsed: Boolean,
     val moveCount: Int,
     val updatedAtMs: Long,
-    val elapsedTimeMs: Long = 0L
+    val elapsedTimeMs: Long = 0L,
+    val puzzlePieceColorId: Int? = null,
+    val puzzlePieceCollected: Boolean = false,
+    val puzzlePieceRolled: Boolean = false
 )
 
 @Entity(tableName = "daily_challenges")
@@ -44,7 +47,10 @@ data class DailyChallengeEntity(
     val bestMoves: Int? = null,
     val completedAtMs: Long? = null,
     val updatedAtMs: Long = 0L,
-    val elapsedTimeMs: Long = 0L
+    val elapsedTimeMs: Long = 0L,
+    val puzzlePieceColorId: Int? = null,
+    val puzzlePieceCollected: Boolean = false,
+    val puzzlePieceRolled: Boolean = false
 )
 
 @Entity(tableName = "tier_records")

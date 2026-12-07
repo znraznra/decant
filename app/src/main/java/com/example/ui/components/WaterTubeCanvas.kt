@@ -1,9 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -76,6 +81,7 @@ fun WaterTubeItem(
     isSelected: Boolean,
     isValidTarget: Boolean = false,
     hintRole: HintTubeRole? = null,
+    glowingColorId: Int? = null,
     shakeTrigger: Int,
     pourAnimation: PourAnimationState?,
     colorblindEnabled: Boolean,
@@ -109,6 +115,34 @@ fun WaterTubeItem(
         }
     }
 
+    val hasVisibleGlowingFluid = remember(tube.segments, tube.hiddenCount, glowingColorId) {
+        if (glowingColorId == null) {
+            false
+        } else {
+            val hidden = tube.effectiveHiddenCount
+            tube.segments.indices.any { idx -> idx >= hidden && tube.segments[idx] == glowingColorId }
+        }
+    }
+    val animatesGlow = hasVisibleGlowingFluid ||
+        (glowingColorId != null &&
+            pourAnimation?.colorId == glowingColorId &&
+            (pourAnimation.fromIndex == index || pourAnimation.toIndex == index))
+
+    val glowPhase = if (animatesGlow) {
+        val infiniteTransition = rememberInfiniteTransition(label = "puzzleFluidGlow")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1700, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "puzzleGlowPhase"
+        ).value
+    } else {
+        0f
+    }
+
     val colorNames = remember(tube.segments, tube.hiddenCount, theme.id) {
         if (tube.segments.isEmpty()) "empty"
         else {
@@ -118,11 +152,12 @@ fun WaterTubeItem(
             }.reversed().joinToString(", ")
         }
     }
-    val accessibilityLabel = remember(index, tube.isCompleted, tube.isExtraTube, colorNames) {
+    val accessibilityLabel = remember(index, tube.isCompleted, tube.isExtraTube, hasVisibleGlowingFluid, colorNames) {
         buildString {
             append("Tube ${index + 1}, ")
             if (tube.isCompleted) append("completed, ")
             if (tube.isExtraTube) append("extra rescue tube, ")
+            if (hasVisibleGlowingFluid) append("contains glowing puzzle piece fluid, ")
             append(colorNames)
         }
     }
@@ -160,6 +195,9 @@ fun WaterTubeItem(
                 isSelected = isSelected,
                 isValidTarget = isValidTarget,
                 hintRole = hintRole,
+                glowingColorId = glowingColorId,
+                hasVisibleGlowingFluid = hasVisibleGlowingFluid,
+                glowPhase = glowPhase,
                 pourAnimation = pourAnimation,
                 colorblindEnabled = colorblindEnabled
             )
@@ -176,6 +214,9 @@ private fun DrawScope.drawWaterTube(
     isSelected: Boolean,
     isValidTarget: Boolean,
     hintRole: HintTubeRole?,
+    glowingColorId: Int?,
+    hasVisibleGlowingFluid: Boolean,
+    glowPhase: Float,
     pourAnimation: PourAnimationState?,
     colorblindEnabled: Boolean
 ) {
@@ -213,18 +254,22 @@ private fun DrawScope.drawWaterTube(
         )
     )
 
-    // Soft ambient glow when selected, hinted, valid pour target, or completed
-    if (isSelected || hintRole != null || isValidTarget || tube.isCompleted) {
+    val glowPulseWave = (0.5f + 0.5f * sin(glowPhase * 2f * PI.toFloat())).coerceIn(0f, 1f)
+
+    // Soft ambient glow when selected, hinted, valid pour target, completed, or hiding puzzle piece
+    if (isSelected || hintRole != null || isValidTarget || tube.isCompleted || hasVisibleGlowingFluid) {
         val glowColor = when {
             hintRole == HintTubeRole.TARGET -> theme.tubeCompletedGlow
             hintRole == HintTubeRole.SOURCE -> theme.accent
             tube.isCompleted -> theme.tubeCompletedGlow
             isSelected -> theme.tubeSelectedStroke
+            hasVisibleGlowingFluid -> Color(0xFFFFD54F)
             else -> theme.accent
         }
         val glowAlpha = when {
             hintRole != null -> if (theme.isDark) 0.30f else 0.22f
             isSelected || tube.isCompleted -> if (theme.isDark) 0.26f else 0.16f
+            hasVisibleGlowingFluid -> (if (theme.isDark) 0.20f else 0.16f) + 0.12f * glowPulseWave
             else -> if (theme.isDark) 0.14f else 0.09f
         }
         drawRoundRect(
@@ -265,7 +310,8 @@ private fun DrawScope.drawWaterTube(
                         theme = theme
                     )
                 } else {
-                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    val segColorId = segments[sIdx]
+                    val colorSpec = theme.liquids.getOrElse(segColorId) { theme.liquids.first() }
                     drawLiquidLayer(
                         scratchPath = scratchPath,
                         left = bodyLeft,
@@ -275,13 +321,16 @@ private fun DrawScope.drawWaterTube(
                         spec = colorSpec,
                         isTopLayer = false,
                         colorblindEnabled = colorblindEnabled,
-                        wavePhase = 0f
+                        wavePhase = 0f,
+                        isGlowingPuzzleFluid = glowingColorId == segColorId,
+                        glowPhase = glowPhase
                     )
                 }
             }
             val remainingFraction = (1f - animProgress) * animUnits
             if (remainingFraction > 0.01f) {
-                val colorSpec = theme.liquids.getOrElse(pourAnimation!!.colorId) { theme.liquids.first() }
+                val pouringColorId = pourAnimation.colorId
+                val colorSpec = theme.liquids.getOrElse(pouringColorId) { theme.liquids.first() }
                 drawLiquidLayer(
                     scratchPath = scratchPath,
                     left = bodyLeft,
@@ -291,7 +340,9 @@ private fun DrawScope.drawWaterTube(
                     spec = colorSpec,
                     isTopLayer = true,
                     colorblindEnabled = colorblindEnabled && remainingFraction >= 0.45f,
-                    wavePhase = animProgress * 2f * PI.toFloat()
+                    wavePhase = animProgress * 2f * PI.toFloat(),
+                    isGlowingPuzzleFluid = glowingColorId == pouringColorId,
+                    glowPhase = glowPhase
                 )
             }
         } else if (isPourTarget) {
@@ -307,7 +358,8 @@ private fun DrawScope.drawWaterTube(
                         theme = theme
                     )
                 } else {
-                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    val segColorId = segments[sIdx]
+                    val colorSpec = theme.liquids.getOrElse(segColorId) { theme.liquids.first() }
                     drawLiquidLayer(
                         scratchPath = scratchPath,
                         left = bodyLeft,
@@ -317,13 +369,16 @@ private fun DrawScope.drawWaterTube(
                         spec = colorSpec,
                         isTopLayer = false,
                         colorblindEnabled = colorblindEnabled,
-                        wavePhase = 0f
+                        wavePhase = 0f,
+                        isGlowingPuzzleFluid = glowingColorId == segColorId,
+                        glowPhase = glowPhase
                     )
                 }
             }
             val addedFraction = animProgress * animUnits
             if (addedFraction > 0.01f) {
-                val colorSpec = theme.liquids.getOrElse(pourAnimation!!.colorId) { theme.liquids.first() }
+                val pouringColorId = pourAnimation.colorId
+                val colorSpec = theme.liquids.getOrElse(pouringColorId) { theme.liquids.first() }
                 drawLiquidLayer(
                     scratchPath = scratchPath,
                     left = bodyLeft,
@@ -333,7 +388,9 @@ private fun DrawScope.drawWaterTube(
                     spec = colorSpec,
                     isTopLayer = true,
                     colorblindEnabled = colorblindEnabled && addedFraction >= 0.45f,
-                    wavePhase = animProgress * 3f * PI.toFloat()
+                    wavePhase = animProgress * 3f * PI.toFloat(),
+                    isGlowingPuzzleFluid = glowingColorId == pouringColorId,
+                    glowPhase = glowPhase
                 )
             }
         } else {
@@ -349,7 +406,8 @@ private fun DrawScope.drawWaterTube(
                         theme = theme
                     )
                 } else {
-                    val colorSpec = theme.liquids.getOrElse(segments[sIdx]) { theme.liquids.first() }
+                    val segColorId = segments[sIdx]
+                    val colorSpec = theme.liquids.getOrElse(segColorId) { theme.liquids.first() }
                     drawLiquidLayer(
                         scratchPath = scratchPath,
                         left = bodyLeft,
@@ -359,7 +417,9 @@ private fun DrawScope.drawWaterTube(
                         spec = colorSpec,
                         isTopLayer = sIdx == segments.lastIndex,
                         colorblindEnabled = colorblindEnabled,
-                        wavePhase = 0f
+                        wavePhase = 0f,
+                        isGlowingPuzzleFluid = glowingColorId == segColorId,
+                        glowPhase = glowPhase
                     )
                 }
             }
@@ -385,9 +445,14 @@ private fun DrawScope.drawWaterTube(
         hintRole == HintTubeRole.SOURCE -> theme.accent
         isSelected -> theme.tubeSelectedStroke
         tube.isCompleted -> theme.tubeCompletedGlow
+        hasVisibleGlowingFluid -> Color(0xFFFFCA28)
         else -> theme.tubeStroke
     }
-    val strokeWidth = if (isSelected || hintRole != null || tube.isCompleted) 2.6.dp.toPx() else 1.8.dp.toPx()
+    val strokeWidth = if (isSelected || hintRole != null || tube.isCompleted || hasVisibleGlowingFluid) {
+        2.5.dp.toPx()
+    } else {
+        1.8.dp.toPx()
+    }
     val dashEffect = if (tube.isExtraTube && tube.isEmpty && !isSelected) EXTRA_TUBE_DASH else null
 
     drawPath(
@@ -435,7 +500,9 @@ private fun DrawScope.drawLiquidLayer(
     spec: LiquidColorSpec,
     isTopLayer: Boolean,
     colorblindEnabled: Boolean,
-    wavePhase: Float
+    wavePhase: Float,
+    isGlowingPuzzleFluid: Boolean = false,
+    glowPhase: Float = 0f
 ) {
     val topY = bottomY - layerHeight
     val width = right - left
@@ -461,12 +528,31 @@ private fun DrawScope.drawLiquidLayer(
         scratchPath.close()
         drawPath(path = scratchPath, brush = brush)
 
+        if (isGlowingPuzzleFluid) {
+            val pulse = 0.5f + 0.5f * sin(glowPhase * 2f * PI.toFloat())
+            drawPath(
+                path = scratchPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFFFF8C4).copy(alpha = 0.24f + 0.22f * pulse),
+                        Color(0xFFFFD54F).copy(alpha = 0.14f + 0.14f * pulse)
+                    ),
+                    startY = topY,
+                    endY = bottomY
+                )
+            )
+        }
+
         // Subtle meniscus rim highlight
         drawLine(
-            color = Color.White.copy(alpha = 0.38f),
+            color = if (isGlowingPuzzleFluid) {
+                Color(0xFFFFF9D6).copy(alpha = 0.85f)
+            } else {
+                Color.White.copy(alpha = 0.38f)
+            },
             start = Offset(left + width * 0.12f, topY + 1.5.dp.toPx()),
             end = Offset(right - width * 0.12f, topY + 1.5.dp.toPx()),
-            strokeWidth = 1.6.dp.toPx(),
+            strokeWidth = if (isGlowingPuzzleFluid) 2.2.dp.toPx() else 1.6.dp.toPx(),
             cap = StrokeCap.Round
         )
     } else {
@@ -475,6 +561,58 @@ private fun DrawScope.drawLiquidLayer(
             topLeft = Offset(left, topY),
             size = Size(width, layerHeight + 1.5f)
         )
+        if (isGlowingPuzzleFluid) {
+            val pulse = 0.5f + 0.5f * sin(glowPhase * 2f * PI.toFloat())
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFFFF6B3).copy(alpha = 0.16f + 0.18f * pulse),
+                        Color(0xFFFFCA28).copy(alpha = 0.24f + 0.20f * pulse),
+                        Color(0xFFFFF6B3).copy(alpha = 0.14f + 0.14f * pulse)
+                    ),
+                    startY = topY,
+                    endY = bottomY
+                ),
+                topLeft = Offset(left, topY),
+                size = Size(width, layerHeight + 1.5f)
+            )
+        }
+    }
+
+    if (isGlowingPuzzleFluid && layerHeight > 6f) {
+        // Rising luminous shimmer band + twinkling star sparkles inside the glowing fluid
+        val sweepY = bottomY - ((glowPhase * 1.25f) % 1f) * layerHeight
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFFFFF9C4).copy(alpha = 0.35f),
+                    Color.Transparent
+                ),
+                startY = sweepY - layerHeight * 0.25f,
+                endY = sweepY + layerHeight * 0.25f
+            ),
+            topLeft = Offset(left, topY),
+            size = Size(width, layerHeight)
+        )
+        val starRadius = (minOf(width, layerHeight) * 0.14f).coerceIn(3f, 8f)
+        val sparklePositions = arrayOf(
+            Offset(left + width * 0.28f, topY + layerHeight * 0.34f) to 0.0f,
+            Offset(left + width * 0.72f, topY + layerHeight * 0.66f) to 0.35f,
+            Offset(left + width * 0.52f, topY + layerHeight * 0.48f) to 0.7f
+        )
+        sparklePositions.forEachIndexed { idx, (pos, phaseOffset) ->
+            if (!colorblindEnabled || idx != 2) {
+                val twinkle = (0.35f + 0.65f * (0.5f + 0.5f * sin((glowPhase + phaseOffset) * 2f * PI.toFloat())))
+                    .coerceIn(0.2f, 1f)
+                drawSparkleStar(
+                    scratchPath = scratchPath,
+                    center = pos,
+                    radius = starRadius * (0.75f + 0.4f * twinkle),
+                    color = Color(0xFFFFFCE0).copy(alpha = twinkle * 0.92f)
+                )
+            }
+        }
     }
 
     if (colorblindEnabled) {
@@ -486,6 +624,26 @@ private fun DrawScope.drawLiquidLayer(
             color = spec.symbolColor.copy(alpha = 0.88f)
         )
     }
+}
+
+private fun DrawScope.drawSparkleStar(
+    scratchPath: Path,
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
+    val inner = radius * 0.28f
+    scratchPath.rewind()
+    scratchPath.moveTo(center.x, center.y - radius)
+    scratchPath.lineTo(center.x + inner, center.y - inner)
+    scratchPath.lineTo(center.x + radius, center.y)
+    scratchPath.lineTo(center.x + inner, center.y + inner)
+    scratchPath.lineTo(center.x, center.y + radius)
+    scratchPath.lineTo(center.x - inner, center.y + inner)
+    scratchPath.lineTo(center.x - radius, center.y)
+    scratchPath.lineTo(center.x - inner, center.y - inner)
+    scratchPath.close()
+    drawPath(path = scratchPath, color = color)
 }
 
 fun DrawScope.drawColorblindPattern(
